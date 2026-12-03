@@ -15,6 +15,11 @@ COPY services ./services
 COPY migrations ./migrations
 
 ARG SERVICE
+RUN if [ "$SERVICE" = "tasks-print" ]; then \
+        apt-get update \
+        && apt-get install -y --no-install-recommends fonts-dejavu-core \
+        && rm -rf /var/lib/apt/lists/*; \
+    fi
 ARG APP_MODULE
 RUN uv sync --locked --no-dev --package "olympiad-${SERVICE}"
 

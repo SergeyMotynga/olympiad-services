@@ -1,0 +1,28 @@
+from typing import Annotated
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+
+from olympiad_tasks_print.domain.formats import BonusCode, PrintFormat
+
+TeamNumber = Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]
+BonusCount = Annotated[int, Field(strict=True)]
+
+
+class PrintSetRequest(BaseModel):
+    team_number: TeamNumber
+    format: PrintFormat
+    task_ids: list[UUID]
+    bonus_counts: dict[BonusCode, BonusCount] = Field(default_factory=dict)
+
+
+class NumberedTask(BaseModel):
+    number: int
+    task_id: UUID
+
+
+class PrintSetResponse(BaseModel):
+    id: UUID
+    team_number: int
+    format: PrintFormat
+    tasks: list[NumberedTask]
