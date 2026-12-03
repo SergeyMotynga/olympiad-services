@@ -1,0 +1,96 @@
+import { randomBytes } from 'node:crypto'
+import { join } from 'node:path'
+import { expect, test } from '@playwright/test'
+
+const adminLogin = process.env.CABINET_TEST_ADMIN ?? 'test.admin'
+const adminPassword = process.env.CABINET_TEST_PASSWORD
+
+test.beforeAll(() => {
+  if (!adminPassword) throw new Error('Для браузерных тестов укажите CABINET_TEST_PASSWORD тестового администратора.')
+})
+
+async function login(page, name, password) {
+  await page.getByLabel('Логин', { exact: true }).fill(name)
+  await page.getByLabel('Пароль', { exact: true }).fill(password)
+  await page.getByRole('button', { name: 'Войти', exact: true }).click()
+}
+
+test('администратор создаёт аккаунт, а смена роли применяется к открытой сессии', async ({ page, browser }) => {
+  await page.goto('/accounts')
+  await expect(page).toHaveURL(/\/login\?from=accounts$/)
+  await login(page, adminLogin, adminPassword)
+  await expect(page.getByRole('heading', { name: 'Аккаунты', exact: true })).toBeVisible()
+
+  const name = 'browser.' + randomBytes(5).toString('hex')
+  const password = randomBytes(20).toString('hex')
+  const create = page.getByRole('region', { name: 'Новый аккаунт' })
+  await create.getByLabel('Логин').fill(name)
+  await create.getByLabel('Пароль').fill(password)
+  await create.getByRole('combobox').selectOption({ label: 'Представитель' })
+  await create.getByRole('button', { name: 'Создать аккаунт' }).click()
+  const created = page.getByRole('status').filter({ hasText: 'Аккаунт создан' })
+  await expect(created).toContainText(name)
+  const id = await created.locator('code').textContent()
+  const change = page.getByRole('region', { name: 'Смена роли' })
+  await expect(change.getByLabel('ID аккаунта')).toHaveValue(id)
+
+  const memberContext = await browser.newContext()
+  try {
+    const member = await memberContext.newPage()
+    await member.goto('/login')
+    await login(member, name, password)
+    await expect(member.getByRole('heading', { name: 'Личный кабинет' })).toBeVisible()
+    await expect(member.getByRole('link', { name: 'Аккаунты' })).toHaveCount(0)
+    await expect(member.getByText('Отправка бланков', { exact: true })).toBeVisible()
+    const direct = await member.request.get('/accounts')
+    expect(direct.status()).toBe(404)
+    expect(direct.headers()['cache-control']).toBe('no-store')
+
+    await change.getByRole('combobox').selectOption({ label: 'Составитель' })
+    await change.getByRole('button', { name: 'Изменить роль' }).click()
+    await expect(page.getByRole('status').filter({ hasText: 'Роль изменена' })).toContainText(name)
+    await member.getByRole('button', { name: 'Обновить права' }).click()
+    await expect(member.getByText('Создание задач', { exact: true })).toBeVisible()
+    await expect(member.getByText('Отправка бланков', { exact: true })).toHaveCount(0)
+    await member.reload()
+    await expect(member.getByRole('heading', { name: 'Личный кабинет' })).toBeVisible()
+    expect(await member.evaluate(() => document.cookie)).not.toContain('olympiad_session')
+  } finally {
+    await memberContext.close()
+  }
+
+  if (process.env.UI_SCREENSHOTS) {
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await page.screenshot({ path: join(process.env.UI_SCREENSHOTS, 'accounts.png'), fullPage: true })
+  }
+  await page.getByRole('button', { name: 'Выйти' }).click()
+  await expect(page.getByRole('heading', { name: 'Вход в кабинет' })).toBeVisible()
+  expect((await page.request.get('/api/auth/me', { headers: { 'X-Olympiad-Cabinet': '1' } })).status()).toBe(401)
+})
+
+test('на мобильном видны ошибка входа и обзор, элементы помещаются по ширине', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/login')
+  if (process.env.UI_SCREENSHOTS) await page.screenshot({ path: join(process.env.UI_SCREENSHOTS, 'login-mobile.png'), fullPage: true })
+  await login(page, adminLogin, randomBytes(20).toString('hex'))
+  await expect(page.getByRole('alert')).toContainText('Неверный логин или пароль')
+  await login(page, adminLogin, adminPassword)
+  await expect(page.getByRole('heading', { name: 'Личный кабинет' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  if (process.env.UI_SCREENSHOTS) await page.screenshot({ path: join(process.env.UI_SCREENSHOTS, 'overview-mobile.png'), fullPage: true })
+})
+
+test('кабинет возвращает к входу, если сессия завершилась во время загрузки ролей', async ({ page }) => {
+  await page.goto('/login')
+  await login(page, adminLogin, adminPassword)
+  await expect(page.getByRole('heading', { name: 'Личный кабинет' })).toBeVisible()
+
+  await page.route('**/api/roles', async (route) => {
+    const logout = await page.request.post('/api/auth/logout', { headers: { 'X-Olympiad-Cabinet': '1' } })
+    expect(logout.status()).toBe(204)
+    await route.continue()
+  }, { times: 1 })
+  await page.getByRole('link', { name: 'Аккаунты' }).click()
+  await expect(page.getByRole('heading', { name: 'Вход в кабинет' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Аккаунты' })).toHaveCount(0)
+})

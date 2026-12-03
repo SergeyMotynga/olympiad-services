@@ -5,10 +5,11 @@ export class ApiError extends Error {
   }
 }
 
-export async function request(path, { method = 'GET', body } = {}) {
+export async function request(path, { method = 'GET', body, signal } = {}) {
   const headers = { Accept: 'application/json', 'X-Olympiad-Cabinet': '1' }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
 
+  const timeout = AbortSignal.timeout(8000)
   let response
   try {
     response = await fetch(`/api${path}`, {
@@ -16,10 +17,11 @@ export async function request(path, { method = 'GET', body } = {}) {
       headers,
       body: JSON.stringify(body),
       cache: 'no-store',
-      signal: AbortSignal.timeout(8000),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     })
-  } catch {
-    throw new ApiError('Сервис доступа недоступен. Проверь запуск бэкенда и повтори попытку.')
+  } catch (error) {
+    if (signal?.aborted) throw error
+    throw new ApiError('Сервис доступа недоступен. Проверьте запуск бэкенда и повторите попытку.')
   }
 
   if (response.status === 204) return
@@ -27,15 +29,15 @@ export async function request(path, { method = 'GET', body } = {}) {
 
   const { detail } = await response.json().catch(() => ({}))
   const messages = {
-    401: path === '/auth/login' ? 'Неверный логин или пароль.' : 'Сессия завершилась. Войди снова.',
+    401: path === '/auth/login' ? 'Неверный логин или пароль.' : 'Сессия завершилась. Войдите снова.',
     404: 'Не найдено.',
-    422: 'Проверь значения в полях формы.',
+    422: 'Проверьте значения в полях формы.',
   }
   const message = response.status === 404 ? messages[404] : (
     typeof detail === 'string' ? detail : messages[response.status]
   )
   throw new ApiError(
-    message ?? 'Сервис доступа недоступен. Повтори попытку.',
+    message ?? 'Сервис доступа недоступен. Повторите попытку.',
     response.status,
   )
 }
