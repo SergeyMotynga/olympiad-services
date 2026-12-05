@@ -1,0 +1,30 @@
+syntax = "proto3";
+
+package olympiad.access.v1;
+
+service AccessService {
+  rpc CheckAccess(CheckAccessRequest) returns (CheckAccessResponse);
+  rpc RegisterPermissions(RegisterPermissionsRequest) returns (RegisterPermissionsResponse);
+}
+
+message CheckAccessRequest {
+  string session_token = 1;
+  string operation = 2;
+}
+
+message CheckAccessResponse {
+  bool allowed = 1;
+  string account_id = 2;
+}
+
+message PermissionDeclaration {
+  string code = 1;
+  string title = 2;
+}
+
+message RegisterPermissionsRequest {
+  string service_code = 1;
+  repeated PermissionDeclaration operations = 2;
+}
+
+message RegisterPermissionsResponse {}
