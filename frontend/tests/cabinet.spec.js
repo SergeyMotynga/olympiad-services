@@ -42,6 +42,9 @@ test('администратор создаёт аккаунт, а смена р
     await expect(member.getByRole('heading', { name: 'Личный кабинет' })).toBeVisible()
     await expect(member.getByRole('link', { name: 'Аккаунты' })).toHaveCount(0)
     await expect(member.getByText('Отправка бланков', { exact: true })).toBeVisible()
+    if (process.env.UI_SCREENSHOTS) await member.screenshot({
+      path: join(process.env.UI_SCREENSHOTS, 'rbac-before.png'), fullPage: true,
+    })
     const direct = await member.request.get('/accounts')
     expect(direct.status()).toBe(404)
     expect(direct.headers()['cache-control']).toBe('no-store')
@@ -49,9 +52,12 @@ test('администратор создаёт аккаунт, а смена р
     await change.getByRole('combobox').selectOption({ label: 'Составитель' })
     await change.getByRole('button', { name: 'Изменить роль' }).click()
     await expect(page.getByRole('status').filter({ hasText: 'Роль изменена' })).toContainText(name)
-    await member.getByRole('button', { name: 'Обновить права' }).click()
+    await member.evaluate(() => window.dispatchEvent(new Event('focus')))
     await expect(member.getByText('Создание задач', { exact: true })).toBeVisible()
     await expect(member.getByText('Отправка бланков', { exact: true })).toHaveCount(0)
+    if (process.env.UI_SCREENSHOTS) await member.screenshot({
+      path: join(process.env.UI_SCREENSHOTS, 'rbac-after.png'), fullPage: true,
+    })
     await member.reload()
     await expect(member.getByRole('heading', { name: 'Личный кабинет' })).toBeVisible()
     expect(await member.evaluate(() => document.cookie)).not.toContain('olympiad_session')
@@ -93,4 +99,26 @@ test('кабинет возвращает к входу, если сессия �
   await page.getByRole('link', { name: 'Аккаунты' }).click()
   await expect(page.getByRole('heading', { name: 'Вход в кабинет' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Аккаунты' })).toHaveCount(0)
+})
+
+test('кабинет показывает ограничение повторных попыток входа', async ({ page }) => {
+  await page.goto('/login')
+  const loginName = 'limited.' + randomBytes(5).toString('hex')
+  const password = randomBytes(20).toString('hex')
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const [response] = await Promise.all([
+      page.waitForResponse('**/api/auth/login'),
+      login(page, loginName, password),
+    ])
+    expect(response.status()).toBe(401)
+  }
+  const [limited] = await Promise.all([
+    page.waitForResponse('**/api/auth/login'),
+    login(page, loginName.toUpperCase(), password),
+  ])
+  expect(limited.status()).toBe(429)
+  await expect(page.getByRole('alert')).toContainText('Слишком много попыток')
+  if (process.env.UI_SCREENSHOTS) await page.screenshot({
+    path: join(process.env.UI_SCREENSHOTS, 'login-rate-limit.png'), fullPage: true,
+  })
 })

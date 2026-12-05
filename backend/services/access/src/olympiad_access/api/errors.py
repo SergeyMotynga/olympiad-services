@@ -15,6 +15,8 @@ from olympiad_access.exceptions.access import (
     Forbidden,
     InvalidAccountData,
     InvalidCredentials,
+    LoginRateExceeded,
+    PasswordWorkBusy,
 )
 
 
@@ -43,6 +45,13 @@ def unauthorized(message: str) -> HTTPException:
 
 def account_error(error: AccessError) -> HTTPException:
     """Преобразует ошибку работы с аккаунтом или ролью в ответ HTTP."""
+    if isinstance(error, LoginRateExceeded | PasswordWorkBusy):
+        retry_after = error.retry_after if isinstance(error, LoginRateExceeded) else 1
+        return HTTPException(
+            429,
+            "Слишком много попыток. Повторите позже.",
+            headers={"Retry-After": str(retry_after), "Cache-Control": "no-store"},
+        )
     if isinstance(error, InvalidCredentials):
         return unauthorized("Сессия недействительна.")
     if isinstance(error, Forbidden | AccountNotFound):

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { ChevronRight, LayoutGrid, LogOut, Users } from 'lucide-react'
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { request } from './api.js'
@@ -12,23 +12,43 @@ export function App() {
   const [session, setSession] = useState({ loading: true })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const activeRefresh = useRef(null)
 
   const account = session.account
   const canListRoles = account?.operations.includes('roles:list')
   const accountsPage = location.pathname === '/accounts'
   const returnToAccounts = new URLSearchParams(location.search).get('from') === 'accounts'
 
-  async function refresh(signal) {
-    const current = await request('/auth/me', { signal })
-    if (!signal?.aborted) setSession({ account: current })
+  async function refresh() {
+    activeRefresh.current?.abort()
+    const controller = new AbortController()
+    activeRefresh.current = controller
+    try {
+      const current = await request('/auth/me', { signal: controller.signal })
+      if (!controller.signal.aborted) setSession({ account: current })
+    } catch (failure) {
+      if (!controller.signal.aborted) throw failure
+    }
   }
 
   useEffect(() => {
-    const controller = new AbortController()
-    refresh(controller.signal).catch((failure) => {
-      if (!controller.signal.aborted) setSession(failure.status === 401 ? {} : { error: failure.message })
+    refresh().catch((failure) => {
+      setSession(failure.status === 401 ? {} : { error: failure.message })
     })
-    return () => controller.abort()
+    return () => activeRefresh.current?.abort()
+  }, [])
+
+  const refreshOnFocus = useEffectEvent(() => {
+    if (!account || busy) return
+    refresh().catch((failure) => {
+      setSession(failure.status === 401 ? {} : { error: failure.message })
+    })
+  })
+
+  useEffect(() => {
+    const onFocus = () => refreshOnFocus()
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
   }, [])
 
   async function run(action) {
@@ -51,6 +71,7 @@ export function App() {
   function signOut() {
     return run(async () => {
       await request('/auth/logout', { method: 'POST' })
+      activeRefresh.current?.abort()
       setSession({})
       navigate('/login', { replace: true })
     })

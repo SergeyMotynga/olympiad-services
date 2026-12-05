@@ -3,27 +3,43 @@
 from datetime import UTC, datetime, timedelta
 from secrets import token_urlsafe
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from olympiad_access.core.security import hash_token, verify_password
+from olympiad_access.core.security import hash_token, password_worker, verify_password
 from olympiad_access.domain.permissions import allowed_operations, allows_operation
 from olympiad_access.domain.roles import RoleCode
 from olympiad_access.dto.auth import CurrentAccount, IssuedSession, Principal
-from olympiad_access.exceptions.access import Forbidden, InvalidAccountData, InvalidCredentials
-from olympiad_access.repositories.accounts import AccountRepository
-from olympiad_access.repositories.sessions import SessionRepository
+from olympiad_access.exceptions.access import (
+    Forbidden,
+    InvalidAccountData,
+    InvalidCredentials,
+    LoginRateExceeded,
+)
+from olympiad_access.services.storage import (
+    CredentialsReader,
+    LoginAttemptsStore,
+    SessionsStore,
+    Transaction,
+)
 from olympiad_access.validators.credentials import normalize_login
 
 SESSION_TTL = timedelta(days=7)
+LOGIN_WINDOW = timedelta(minutes=1)
+LOGIN_LIMIT = 6
 
 
 class AuthService:
     """Управляет входом, сессиями и текущей ролью."""
 
-    def __init__(self, db: AsyncSession) -> None:
-        self.db = db
-        self.accounts = AccountRepository(db)
-        self.sessions = SessionRepository(db)
+    def __init__(
+        self,
+        transaction: Transaction,
+        accounts: CredentialsReader,
+        sessions: SessionsStore,
+        login_attempts: LoginAttemptsStore,
+    ) -> None:
+        self.transaction = transaction
+        self.accounts = accounts
+        self.sessions = sessions
+        self.login_attempts = login_attempts
 
     async def login(self, login: str, password: str) -> IssuedSession:
         """Проверяет пароль и создаёт независимую сессию."""
@@ -32,24 +48,31 @@ class AuthService:
         except InvalidAccountData as error:
             raise InvalidCredentials() from error
 
-        async with self.db.begin():
-            account = await self.accounts.find_account_by_login(normalized_login)
-            account_id = account.id if account else None
-            stored_hash = account.password_hash if account else None
-
-        if not await verify_password(password, stored_hash) or account_id is None:
-            raise InvalidCredentials()
+        with password_worker() as worker:
+            now = datetime.now(UTC)
+            async with self.transaction():
+                admitted = await self.login_attempts.claim(
+                    hash_token(normalized_login), now, now + LOGIN_WINDOW, LOGIN_LIMIT
+                )
+                account = (
+                    await self.accounts.find_credentials(normalized_login) if admitted else None
+                )
+            if not admitted:
+                raise LoginRateExceeded(int(LOGIN_WINDOW.total_seconds()))
+            account_id, stored_hash = account if account is not None else (None, None)
+            if not await verify_password(password, stored_hash, worker) or account_id is None:
+                raise InvalidCredentials()
 
         token = token_urlsafe(32)
         now = datetime.now(UTC)
         expires_at = now + SESSION_TTL
-        async with self.db.begin():
+        async with self.transaction():
             await self.sessions.insert_session(account_id, hash_token(token), now, expires_at)
         return IssuedSession(token, expires_at)
 
     async def logout(self, token: str) -> None:
         """Отзывает только сессию, которой принадлежит переданный токен."""
-        async with self.db.begin():
+        async with self.transaction():
             if not await self.sessions.revoke_session(hash_token(token), datetime.now(UTC)):
                 raise InvalidCredentials()
 
@@ -63,7 +86,7 @@ class AuthService:
 
     async def current_account(self, token: str) -> CurrentAccount:
         """Возвращает текущий аккаунт и операции, разрешённые его ролью."""
-        async with self.db.begin():
+        async with self.transaction():
             principal = await self._require_principal(token)
         return CurrentAccount(
             principal.account_id,

@@ -1,0 +1,24 @@
+services:
+  frontend:
+    ports: !override
+      - "${HTTPS_BIND:-127.0.0.1}:${HTTPS_PORT:-5443}:443"
+    volumes:
+      - ./frontend/nginx-network.conf:/etc/nginx/conf.d/default.conf:ro
+      - "${ACCESS_TLS_DIR:?Укажи каталог сертификатов кабинета}:/run/olympiad-tls:ro"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+
+  access:
+    ports: !reset []
+    environment:
+      ACCESS_GRPC_CERT: /run/olympiad-grpc/server.crt
+      ACCESS_GRPC_KEY: /run/olympiad-grpc/server.key
+      ACCESS_GRPC_CLIENT_CA: /run/olympiad-grpc/client-ca.crt
+    volumes:
+      - "${ACCESS_GRPC_TLS_DIR:?Укажи каталог сертификатов gRPC}:/run/olympiad-grpc:ro"
+
+  tasks-print:
+    ports: !reset []
+
+  submissions:
+    ports: !reset []

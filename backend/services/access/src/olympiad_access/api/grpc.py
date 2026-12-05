@@ -8,7 +8,7 @@ import grpc
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from olympiad_access.services.access import AccessService
+from olympiad_access.wiring import build_services
 from olympiad_contracts.access_pb2 import CheckAccessRequest, CheckAccessResponse
 from olympiad_contracts.access_pb2_grpc import add_AccessServiceServicer_to_server
 
@@ -25,7 +25,7 @@ class AccessServicer:
         """Читает актуальную роль и возвращает решение."""
         try:
             async with timeout(3), AsyncSession(self.engine) as db:
-                account_id = await AccessService(db).check_access(
+                account_id = await build_services(db).access.check_access(
                     request.session_token, request.operation
                 )
         except (SQLAlchemyError, OSError, TimeoutError):
@@ -37,12 +37,21 @@ class AccessServicer:
 
 
 @asynccontextmanager
-async def serve_access(engine: AsyncEngine, address: str) -> AsyncIterator[int]:
+async def serve_access(
+    engine: AsyncEngine,
+    address: str,
+    *,
+    credentials: grpc.ServerCredentials | None = None,
+) -> AsyncIterator[int]:
     """Поднимает сервер на заданном адресе и освобождает порт при остановке."""
     server = grpc.aio.server()
     try:
         add_AccessServiceServicer_to_server(AccessServicer(engine), server)  # type: ignore[no-untyped-call]
-        port = server.add_insecure_port(address)
+        port = (
+            server.add_secure_port(address, credentials)
+            if credentials is not None
+            else server.add_insecure_port(address)
+        )
         await server.start()
         yield port
     finally:

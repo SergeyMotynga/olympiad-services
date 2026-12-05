@@ -27,3 +27,14 @@ class AccountNotFound(AccessError):
 
 class AdminAlreadyExists(AccessError):
     """Первый администратор уже создан."""
+
+
+class LoginRateExceeded(AccessError):
+    """Исчерпано число попыток входа в текущем окне."""
+
+    def __init__(self, retry_after: int) -> None:
+        self.retry_after = retry_after
+
+
+class PasswordWorkBusy(AccessError):
+    """Вычислители bcrypt заняты."""

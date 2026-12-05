@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from olympiad_access.domain.roles import RoleCode
+from olympiad_access.dto.accounts import RoleRecord
 from olympiad_access.models.accounts import Role
 
 
@@ -24,6 +25,7 @@ class RoleRepository:
         """Проверяет наличие роли по идентификатору."""
         return await self.db.get(Role, role_id) is not None
 
-    async def list_roles(self) -> Sequence[Role]:
+    async def list_roles(self) -> Sequence[RoleRecord]:
         """Читает справочник ролей."""
-        return (await self.db.scalars(select(Role).order_by(Role.id))).all()
+        roles = await self.db.scalars(select(Role).order_by(Role.id))
+        return [RoleRecord(role.id, RoleCode(role.code), role.name) for role in roles]

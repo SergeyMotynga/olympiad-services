@@ -8,5 +8,7 @@ RUN npm run build
 
 FROM nginx:stable-alpine
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY cabinet-routes.conf /etc/nginx/cabinet-routes.conf
+COPY login-limit.conf /etc/nginx/login-limit.conf
 COPY --from=build /app/dist/ /usr/share/nginx/html/
 COPY 404.html /usr/share/nginx/html/404.html

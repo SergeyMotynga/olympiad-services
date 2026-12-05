@@ -32,8 +32,9 @@ export async function request(path, { method = 'GET', body, signal } = {}) {
     401: path === '/auth/login' ? 'Неверный логин или пароль.' : 'Сессия завершилась. Войдите снова.',
     404: 'Не найдено.',
     422: 'Проверьте значения в полях формы.',
+    429: 'Слишком много попыток. Повторите позже.',
   }
-  const message = response.status === 404 ? messages[404] : (
+  const message = [404, 429].includes(response.status) ? messages[response.status] : (
     typeof detail === 'string' ? detail : messages[response.status]
   )
   throw new ApiError(

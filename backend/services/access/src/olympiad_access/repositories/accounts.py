@@ -6,6 +6,7 @@ from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from olympiad_access.dto.accounts import AccountRecord
 from olympiad_access.models.accounts import Account
 
 
@@ -22,24 +23,30 @@ class AccountRepository:
 
     async def insert_account(
         self, login: str, password_hash: str, assigned_role: int
-    ) -> Account | None:
+    ) -> AccountRecord | None:
         """Добавляет аккаунт, если логин ещё свободен."""
         query = (
             insert(Account)
             .values(login=login, password_hash=password_hash, role_id=assigned_role)
             .on_conflict_do_nothing(index_elements=[Account.login])
-            .returning(Account)
+            .returning(Account.id, Account.login, Account.role_id)
         )
-        return (await self.db.execute(query)).scalar_one_or_none()
+        row = (await self.db.execute(query)).one_or_none()
+        return AccountRecord(*row) if row is not None else None
 
-    async def find_account_by_login(self, login: str) -> Account | None:
-        """Возвращает аккаунт с указанным нормализованным логином."""
-        query = select(Account).where(Account.login == login)
-        return (await self.db.execute(query)).scalar_one_or_none()
+    async def find_credentials(self, login: str) -> tuple[UUID, str] | None:
+        """Возвращает только идентификатор аккаунта и хеш пароля."""
+        query = select(Account.id, Account.password_hash).where(Account.login == login)
+        row = (await self.db.execute(query)).one_or_none()
+        return row._tuple() if row is not None else None
 
-    async def update_role(self, account_id: UUID, value: int) -> Account | None:
+    async def update_role(self, account_id: UUID, value: int) -> AccountRecord | None:
         """Назначает роль существующему аккаунту."""
         query = (
-            update(Account).where(Account.id == account_id).values(role_id=value).returning(Account)
+            update(Account)
+            .where(Account.id == account_id)
+            .values(role_id=value)
+            .returning(Account.id, Account.login, Account.role_id)
         )
-        return (await self.db.execute(query)).scalar_one_or_none()
+        row = (await self.db.execute(query)).one_or_none()
+        return AccountRecord(*row) if row is not None else None

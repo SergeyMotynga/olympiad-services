@@ -11,6 +11,7 @@ from olympiad_access.api.errors import unauthorized
 from olympiad_access.services.accounts import AccountService
 from olympiad_access.services.auth import AuthService
 from olympiad_access.services.roles import RoleService
+from olympiad_access.wiring import build_services
 
 bearer = HTTPBearer(auto_error=False)
 SESSION_COOKIE = "olympiad_session"
@@ -57,17 +58,17 @@ Token = Annotated[str, Depends(request_token)]
 
 def get_auth_service(db: Database) -> AuthService:
     """Создаёт сервис сессий для запроса."""
-    return AuthService(db)
+    return build_services(db).auth
 
 
 def get_account_service(db: Database) -> AccountService:
     """Создаёт сервис управления аккаунтами для запроса."""
-    return AccountService(db)
+    return build_services(db).accounts
 
 
 def get_role_service(db: Database) -> RoleService:
     """Создаёт сервис справочника для запроса."""
-    return RoleService(db)
+    return build_services(db).roles
 
 
 Auth = Annotated[AuthService, Depends(get_auth_service)]
