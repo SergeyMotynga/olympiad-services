@@ -2,17 +2,30 @@
 
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 
 class NewRole(BaseModel):
-    code: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{1,31}$")]
+    model_config = ConfigDict(extra="forbid")
+
     name: Annotated[
         str,
         StringConstraints(
             strip_whitespace=True, min_length=1, max_length=100, pattern=r"^[^\x00]+$"
         ),
     ]
+
+
+PermissionCode = Annotated[
+    str, StringConstraints(min_length=1, max_length=100, pattern=r"^[^\x00]+$")
+]
+
+
+class PermissionChanges(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    grant: tuple[PermissionCode, ...] = Field(default=(), max_length=10_000)
+    revoke: tuple[PermissionCode, ...] = Field(default=(), max_length=10_000)
 
 
 class RoleResponse(BaseModel):

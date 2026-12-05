@@ -30,15 +30,9 @@ class RoleRepository:
         roles = await self.db.scalars(select(Role).order_by(Role.id))
         return [RoleRecord(role.id, role.code, role.name) for role in roles]
 
-    async def create(self, code: str, name: str) -> RoleRecord | None:
-        query = (
-            insert(Role)
-            .values(code=code, name=name)
-            .on_conflict_do_nothing()
-            .returning(Role.id, Role.code, Role.name)
-        )
-        row = (await self.db.execute(query)).one_or_none()
-        return RoleRecord(*row) if row is not None else None
+    async def create(self, name: str) -> RoleRecord:
+        query = insert(Role).values(name=name).returning(Role.id, Role.code, Role.name)
+        return RoleRecord(*(await self.db.execute(query)).one())
 
     async def get_code(self, role_id: int) -> str | None:
         return (

@@ -9,7 +9,12 @@ from olympiad_access.api.errors import account_error
 from olympiad_access.api.routes import ProtectedWriteRoute
 from olympiad_access.domain.permissions import ADMIN_ONLY, LIST_ROLES, MANAGE_ROLES, registry
 from olympiad_access.exceptions.access import AccessError
-from olympiad_access.schemas.roles import NewRole, PermissionResponse, RoleResponse
+from olympiad_access.schemas.roles import (
+    NewRole,
+    PermissionChanges,
+    PermissionResponse,
+    RoleResponse,
+)
 
 router = APIRouter(tags=["Роли"])
 writes = APIRouter(tags=["Роли"], route_class=ProtectedWriteRoute)
@@ -30,7 +35,7 @@ async def list_roles_route(service: Roles, token: Token) -> list[RoleResponse]:
 @registry.declare(MANAGE_ROLES, title="Управлять ролями и правами")
 async def create_role(body: NewRole, service: Roles, token: Token) -> RoleResponse:
     try:
-        return RoleResponse.model_validate(await service.create_role(token, body.code, body.name))
+        return RoleResponse.model_validate(await service.create_role(token, body.name))
     except AccessError as error:
         raise account_error(error) from error
 
@@ -57,10 +62,22 @@ async def get_role_permissions(role_id: RolePath, service: Roles, token: Token) 
         raise account_error(error) from error
 
 
+@writes.patch("/roles/{role_id}/permissions", name=MANAGE_ROLES)
+async def change_permissions(
+    role_id: RolePath, body: PermissionChanges, service: Roles, token: Token
+) -> tuple[str, ...]:
+    try:
+        return await service.change_permissions(
+            token, role_id, grant=body.grant, revoke=body.revoke
+        )
+    except AccessError as error:
+        raise account_error(error) from error
+
+
 @writes.put("/roles/{role_id}/permissions/{code}", status_code=204, name=MANAGE_ROLES)
 async def grant(role_id: RolePath, code: str, service: Roles, token: Token) -> Response:
     try:
-        await service.assign(token, role_id, code, granted=True)
+        await service.change_permissions(token, role_id, grant=(code,))
     except AccessError as error:
         raise account_error(error) from error
     return Response(status_code=204)
@@ -69,7 +86,7 @@ async def grant(role_id: RolePath, code: str, service: Roles, token: Token) -> R
 @writes.delete("/roles/{role_id}/permissions/{code}", status_code=204, name=MANAGE_ROLES)
 async def revoke(role_id: RolePath, code: str, service: Roles, token: Token) -> Response:
     try:
-        await service.assign(token, role_id, code, granted=False)
+        await service.change_permissions(token, role_id, revoke=(code,))
     except AccessError as error:
         raise account_error(error) from error
     return Response(status_code=204)

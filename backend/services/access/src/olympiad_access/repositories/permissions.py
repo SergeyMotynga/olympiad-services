@@ -46,8 +46,11 @@ class PermissionRepository:
         )
         return [row._tuple() for row in rows]
 
-    async def exists(self, code: str) -> bool:
-        return await self.db.get(Permission, code) is not None
+    async def existing_codes(self, codes: set[str]) -> set[str]:
+        if not codes:
+            return set()
+        query = select(Permission.code).where(Permission.code.in_(codes))
+        return set(await self.db.scalars(query))
 
     async def codes(self, role_id: int, role_code: str) -> tuple[str, ...]:
         query = select(Permission.code)
@@ -55,22 +58,25 @@ class PermissionRepository:
             query = query.join(RolePermission).where(RolePermission.role_id == role_id)
         return tuple(await self.db.scalars(query.order_by(Permission.code)))
 
-    async def set_grant(self, role_id: int, code: str, granted: bool) -> None:
-        if granted:
+    async def update_grants(self, role_id: int, *, grant: set[str], revoke: set[str]) -> None:
+        added = removed = None
+        if grant:
             query = (
                 insert(RolePermission)
-                .values(role_id=role_id, permission_code=code)
+                .values([{"role_id": role_id, "permission_code": code} for code in sorted(grant)])
                 .on_conflict_do_nothing()
                 .returning(RolePermission.permission_code)
             )
-            changed = await self.db.scalar(query)
-        else:
-            changed = await self.db.scalar(
+            added = await self.db.scalar(query)
+        if revoke:
+            removed = await self.db.scalar(
                 delete(RolePermission)
-                .where(RolePermission.role_id == role_id, RolePermission.permission_code == code)
+                .where(
+                    RolePermission.role_id == role_id, RolePermission.permission_code.in_(revoke)
+                )
                 .returning(RolePermission.permission_code)
             )
-        if changed is not None:
+        if added is not None or removed is not None:
             await self.db.execute(
                 update(Role)
                 .where(Role.id == role_id)

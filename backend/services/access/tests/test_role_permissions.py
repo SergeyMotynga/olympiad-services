@@ -20,12 +20,15 @@ from olympiad_runtime.repositories.database import build_engine
 async def test_admin_can_create_role_with_no_permissions(
     client: AsyncClient, admin_headers: dict[str, str]
 ) -> None:
-    created = await client.post(
-        "/roles", headers=admin_headers, json={"code": "jury_lead", "name": "Jury lead"}
-    )
+    created = await client.post("/roles", headers=admin_headers, json={"name": "Jury lead"})
     assert created.status_code == 201
     role = created.json()
-    assert role["code"] == "jury_lead"
+    assert role["code"].startswith("custom_")
+    assert role["name"] == "Jury lead"
+    reserved = await client.post(
+        "/roles", headers=admin_headers, json={"code": "admin", "name": "Fake admin"}
+    )
+    assert reserved.status_code == 422
     assert role in (await client.get("/roles", headers=admin_headers)).json()
     permissions = await client.get(f"/roles/{role['id']}/permissions", headers=admin_headers)
     assert permissions.status_code == 200 and permissions.json() == []
@@ -45,9 +48,7 @@ async def test_admin_can_create_role_with_no_permissions(
     user = {"Authorization": f"Bearer {login.json()['access_token']}"}
     assert (await client.get("/auth/me", headers=user)).json()["operations"] == []
     assert (await client.get("/roles/invalid/permissions", headers=user)).status_code == 404
-    assert (
-        await client.post("/roles", headers=user, json={"code": "denied", "name": "Denied"})
-    ).status_code == 404
+    assert (await client.post("/roles", headers=user, json={"name": "Denied"})).status_code == 404
 
 
 @pytest.mark.asyncio
@@ -82,10 +83,7 @@ async def test_register_grant_and_revoke_with_warm_cache(
             created = await client.post(
                 "/roles",
                 headers=admin_headers,
-                json={
-                    "code": "archivist",
-                    "name": "Archivist",
-                },
+                json={"name": "Archivist"},
             )
             assert created.status_code == 201
             role_id = created.json()["id"]
@@ -106,19 +104,46 @@ async def test_register_grant_and_revoke_with_warm_cache(
             request = CheckAccessRequest(session_token=token, operation="tasks:archive")
             assert not (await stub.CheckAccess(request, timeout=3)).allowed
 
-            path = f"/roles/{role_id}/permissions/tasks:archive"
-            assert (await client.put(path, headers=admin_headers)).status_code == 204
+            legacy_path = f"/roles/{role_id}/permissions/roles:list"
+            assert (await client.put(legacy_path, headers=admin_headers)).status_code == 204
+            assert (await client.delete(legacy_path, headers=admin_headers)).status_code == 204
+
+            path = f"/roles/{role_id}/permissions"
+            rejected_grant = await client.patch(
+                path, headers=admin_headers, json={"grant": ["roles:list", "accounts:create"]}
+            )
+            assert rejected_grant.status_code == 422
+            unknown_grant = await client.patch(
+                path, headers=admin_headers, json={"grant": ["roles:list", "tasks:unknown"]}
+            )
+            assert unknown_grant.status_code == 404
+            assert (await client.get(path, headers=admin_headers)).json() == []
+            result = await client.patch(
+                path, headers=admin_headers, json={"grant": ["roles:list", "tasks:archive"]}
+            )
+            assert result.status_code == 200 and result.json() == ["roles:list", "tasks:archive"]
             assert (await stub.CheckAccess(request, timeout=3)).allowed
             assert (
                 "tasks:archive"
                 in (await client.get("/auth/me", headers=http_headers)).json()["operations"]
             )
 
-            assert (await client.delete(path, headers=admin_headers)).status_code == 204
+            result = await client.patch(
+                path, headers=admin_headers, json={"revoke": ["roles:list"]}
+            )
+            assert result.status_code == 200 and result.json() == ["tasks:archive"]
+            result = await client.patch(
+                path,
+                headers=admin_headers,
+                json={"grant": ["roles:list"], "revoke": ["tasks:archive"]},
+            )
+            assert result.status_code == 200 and result.json() == ["roles:list"]
             declaration.operations[0].title = "Archive existing tasks"
             await stub.RegisterPermissions(declaration, metadata=metadata, timeout=3)
             assert not (await stub.CheckAccess(request, timeout=3)).allowed
-            assert (await client.get("/auth/me", headers=http_headers)).json()["operations"] == []
+            assert (await client.get("/auth/me", headers=http_headers)).json()["operations"] == [
+                "roles:list"
+            ]
             response = await client.get("/permissions", headers=admin_headers)
             assert any(item["title"] == "Archive existing tasks" for item in response.json())
     finally:

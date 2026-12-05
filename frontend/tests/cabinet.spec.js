@@ -25,13 +25,31 @@ test('администратор создаёт аккаунт, а смена р
   const password = randomBytes(20).toString('hex')
   const roleName = 'Жюри ' + randomBytes(4).toString('hex')
   const management = page.getByRole('region', { name: 'Управление ролями' })
-  await management.getByLabel('Код новой роли').fill('jury_' + randomBytes(5).toString('hex'))
+  await expect(management.getByLabel('Код новой роли')).toHaveCount(0)
   await management.getByLabel('Название новой роли').fill(roleName)
   await management.getByRole('button', { name: 'Создать роль' }).click()
   await expect(management.getByText('Роль создана.', { exact: true })).toBeVisible()
-  const readRoles = management.getByRole('checkbox', { name: /roles:list/ })
-  await readRoles.click()
-  await expect(management.getByRole('status')).toContainText('Право выдано.')
+  const readRoles = management.getByRole('checkbox', { name: 'Просматривать роли' })
+  const save = management.getByRole('button', { name: 'Сохранить права' })
+  await expect(save).toBeDisabled()
+  await readRoles.focus()
+  await readRoles.press('Space')
+  await expect(readRoles).toBeChecked()
+  const demoPermission = management.getByRole('checkbox', { name: 'Печатать бланки' })
+  if (process.env.CABINET_DEMO_PERMISSIONS) await demoPermission.check()
+  const roleId = await management.getByLabel('Роль для настройки').inputValue()
+  const permissions = await page.request.get('/api/roles/' + roleId + '/permissions', {
+    headers: { 'X-Olympiad-Cabinet': '1' },
+  })
+  expect(await permissions.json()).toEqual([])
+  await save.click()
+  await expect(management.getByRole('status')).toContainText('Права сохранены.')
+  if (process.env.CABINET_DEMO_PERMISSIONS) {
+    const saved = await page.request.get('/api/roles/' + roleId + '/permissions', {
+      headers: { 'X-Olympiad-Cabinet': '1' },
+    })
+    expect(await saved.json()).toEqual(['roles:list', 'tasks:print'])
+  }
 
   const create = page.getByRole('region', { name: 'Новый аккаунт' })
   await create.getByLabel('Логин').fill(name)
@@ -65,7 +83,9 @@ test('администратор создаёт аккаунт, а смена р
     await member.evaluate(() => window.dispatchEvent(new Event('focus')))
     await expect(member.getByText('Просмотр ролей', { exact: true })).toBeVisible()
     await readRoles.click()
-    await expect(management.getByRole('status')).toContainText('Право отозвано.')
+    if (process.env.CABINET_DEMO_PERMISSIONS) await demoPermission.uncheck()
+    await save.click()
+    await expect(management.getByRole('status')).toContainText('Права сохранены.')
     await member.evaluate(() => window.dispatchEvent(new Event('focus')))
     await expect(member.getByRole('link', { name: 'Аккаунты' })).toHaveCount(0)
     await expect(member.getByText('Отправка бланков', { exact: true })).toHaveCount(0)

@@ -26,7 +26,11 @@ class Role(Base):
     __tablename__ = "roles"
 
     id: Mapped[int] = mapped_column(SmallInteger(), Identity(), primary_key=True)
-    code: Mapped[str] = mapped_column(Text(), unique=True)
+    code: Mapped[str] = mapped_column(
+        Text(),
+        unique=True,
+        server_default=text("'custom_' || replace(gen_random_uuid()::text, '-', '')"),
+    )
     name: Mapped[str] = mapped_column(Text())
     permissions_revision: Mapped[int] = mapped_column(BigInteger(), server_default=text("0"))
 
