@@ -8,9 +8,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from olympiad_access.api.deps import bearer, get_auth_service, request_token
+from olympiad_access.api.deps import bearer, request_token
 from olympiad_access.api.errors import account_error
 from olympiad_access.exceptions.access import AccessError
+from olympiad_access.wiring import build_services
 
 
 class ProtectedWriteRoute(APIRoute):
@@ -28,7 +29,7 @@ class ProtectedWriteRoute(APIRoute):
                 engine: AsyncEngine = request.app.state.database
                 try:
                     async with AsyncSession(engine) as db, db.begin():
-                        await get_auth_service(db).require_operation(token, self.name)
+                        await build_services(db).auth.require_operation(token, self.name)
                 except AccessError as error:
                     raise account_error(error) from error
                 raise

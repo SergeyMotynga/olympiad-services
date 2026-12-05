@@ -11,12 +11,14 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from olympiad_access.exceptions.access import (
     AccessError,
     AccountNotFound,
+    Conflict,
     DuplicateLogin,
     Forbidden,
     InvalidAccountData,
     InvalidCredentials,
     LoginRateExceeded,
     PasswordWorkBusy,
+    RateLimiterUnavailable,
 )
 
 
@@ -45,6 +47,10 @@ def unauthorized(message: str) -> HTTPException:
 
 def account_error(error: AccessError) -> HTTPException:
     """Преобразует ошибку работы с аккаунтом или ролью в ответ HTTP."""
+    if isinstance(error, RateLimiterUnavailable):
+        return HTTPException(
+            503, "Вход временно недоступен.", headers={"Cache-Control": "no-store"}
+        )
     if isinstance(error, LoginRateExceeded | PasswordWorkBusy):
         retry_after = error.retry_after if isinstance(error, LoginRateExceeded) else 1
         return HTTPException(
@@ -56,7 +62,7 @@ def account_error(error: AccessError) -> HTTPException:
         return unauthorized("Сессия недействительна.")
     if isinstance(error, Forbidden | AccountNotFound):
         return HTTPException(HTTPStatus.NOT_FOUND, HTTPStatus.NOT_FOUND.phrase)
-    if isinstance(error, DuplicateLogin):
+    if isinstance(error, DuplicateLogin | Conflict):
         return HTTPException(409, str(error))
     if isinstance(error, InvalidAccountData):
         return HTTPException(422, str(error))

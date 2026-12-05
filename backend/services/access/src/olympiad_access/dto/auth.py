@@ -4,8 +4,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from olympiad_access.domain.roles import RoleCode
-
 
 @dataclass(frozen=True)
 class IssuedSession:
@@ -20,9 +18,11 @@ class Principal:
     """Аккаунт и его актуальная роль для действующей сессии."""
 
     account_id: UUID
-    role: RoleCode
+    role_id: int
+    revision: int
     login: str
     expires_at: datetime
+    operations: tuple[str, ...] | None
 
 
 @dataclass(frozen=True)

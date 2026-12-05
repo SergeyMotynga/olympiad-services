@@ -1,32 +1,35 @@
 from asyncio import CancelledError, Queue, create_task, gather, get_running_loop, wait_for
-from datetime import datetime, timedelta
+from os import environ
 from threading import Event
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from httpx import AsyncClient
+from redis.asyncio import Redis
+
+from olympiad_access.core.security import hash_token
 
 
 @pytest.mark.asyncio
 async def test_login_limit_uses_normalized_key_and_expires(
     client: AsyncClient, empty_accounts: None
 ) -> None:
-    with patch("olympiad_access.services.auth.datetime", wraps=datetime) as clock:
-        now = datetime.fromisoformat("2026-01-01T10:00:00+00:00")
-        clock.now.return_value = now
-        for login in ("missing.login", " MISSING.LOGIN ", "Missing.Login") * 2:
-            result = await client.post("/auth/login", json={"login": login, "password": "bad-pass"})
-            assert result.status_code == 401
-        result = await client.post(
-            "/auth/login", json={"login": "MISSING.LOGIN", "password": "bad-pass"}
-        )
-        assert result.status_code == 429
-        assert result.headers["retry-after"] == "60"
-        clock.now.return_value = now + timedelta(seconds=60)
-        retry = await client.post(
-            "/auth/login", json={"login": "missing.login", "password": "bad-pass"}
-        )
-        assert retry.status_code == 401
+    for login in ("missing.login", " MISSING.LOGIN ", "Missing.Login") * 2:
+        result = await client.post("/auth/login", json={"login": login, "password": "bad-pass"})
+        assert result.status_code == 401
+    result = await client.post(
+        "/auth/login", json={"login": "MISSING.LOGIN", "password": "bad-pass"}
+    )
+    assert result.status_code == 429
+    assert result.headers["retry-after"] == "60"
+    async with Redis.from_url(environ["ACCESS_REDIS_URL"]) as redis:
+        key = "access:login:" + hash_token("missing.login").hex()
+        assert 0 < await redis.ttl(key) <= 60
+        await redis.expire(key, 0)
+    retry = await client.post(
+        "/auth/login", json={"login": "missing.login", "password": "bad-pass"}
+    )
+    assert retry.status_code == 401
 
 
 @pytest.mark.asyncio

@@ -2,7 +2,12 @@
 name = "olympiad-access"
 version = "0.1.0"
 requires-python = ">=3.12,<3.13"
-dependencies = ["olympiad-runtime", "olympiad-contracts", "bcrypt==4.3.0"]
+dependencies = [
+    "olympiad-runtime",
+    "olympiad-contracts",
+    "bcrypt==4.3.0",
+    "redis>=6,<8",
+]
 
 [tool.uv.sources]
 olympiad-contracts = { workspace = true }

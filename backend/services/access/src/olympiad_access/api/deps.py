@@ -56,9 +56,9 @@ def request_token(
 Token = Annotated[str, Depends(request_token)]
 
 
-def get_auth_service(db: Database) -> AuthService:
+def get_auth_service(db: Database, request: Request) -> AuthService:
     """Создаёт сервис сессий для запроса."""
-    return build_services(db).auth
+    return build_services(db, request.app.state.access_state).auth
 
 
 def get_account_service(db: Database) -> AccountService:

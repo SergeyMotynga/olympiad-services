@@ -2,7 +2,6 @@
 
 from uuid import UUID
 
-from olympiad_access.domain.permissions import OPERATIONS, allows_operation
 from olympiad_access.services.auth import AuthService
 
 
@@ -14,9 +13,9 @@ class AccessService:
 
     async def check_access(self, token: str, operation: str) -> UUID | None:
         """Возвращает идентификатор аккаунта при разрешённой операции."""
-        if not token or operation not in OPERATIONS:
+        if not token:
             return None
-        principal = await self.auth.get_principal(token)
-        if principal is None or not allows_operation(principal.role, operation):
+        principal = await self.auth.snapshot(token)
+        if principal is None or operation not in (principal.operations or ()):
             return None
         return principal.account_id

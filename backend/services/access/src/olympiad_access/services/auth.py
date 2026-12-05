@@ -1,28 +1,28 @@
 """Вход и хранение сессий."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from secrets import token_urlsafe
 
 from olympiad_access.core.security import hash_token, password_worker, verify_password
-from olympiad_access.domain.permissions import allowed_operations, allows_operation
-from olympiad_access.domain.roles import RoleCode
 from olympiad_access.dto.auth import CurrentAccount, IssuedSession, Principal
 from olympiad_access.exceptions.access import (
     Forbidden,
     InvalidAccountData,
     InvalidCredentials,
     LoginRateExceeded,
+    RateLimiterUnavailable,
 )
 from olympiad_access.services.storage import (
+    AccessState,
     CredentialsReader,
-    LoginAttemptsStore,
     SessionsStore,
     Transaction,
 )
 from olympiad_access.validators.credentials import normalize_login
 
 SESSION_TTL = timedelta(days=7)
-LOGIN_WINDOW = timedelta(minutes=1)
+LOGIN_WINDOW = 60
 LOGIN_LIMIT = 6
 
 
@@ -34,12 +34,12 @@ class AuthService:
         transaction: Transaction,
         accounts: CredentialsReader,
         sessions: SessionsStore,
-        login_attempts: LoginAttemptsStore,
+        state: AccessState | None,
     ) -> None:
         self.transaction = transaction
         self.accounts = accounts
         self.sessions = sessions
-        self.login_attempts = login_attempts
+        self.state = state
 
     async def login(self, login: str, password: str) -> IssuedSession:
         """Проверяет пароль и создаёт независимую сессию."""
@@ -49,16 +49,12 @@ class AuthService:
             raise InvalidCredentials() from error
 
         with password_worker() as worker:
-            now = datetime.now(UTC)
+            if self.state is None:
+                raise RateLimiterUnavailable()
+            if not await self.state.claim(hash_token(normalized_login), LOGIN_LIMIT, LOGIN_WINDOW):
+                raise LoginRateExceeded(LOGIN_WINDOW)
             async with self.transaction():
-                admitted = await self.login_attempts.claim(
-                    hash_token(normalized_login), now, now + LOGIN_WINDOW, LOGIN_LIMIT
-                )
-                account = (
-                    await self.accounts.find_credentials(normalized_login) if admitted else None
-                )
-            if not admitted:
-                raise LoginRateExceeded(int(LOGIN_WINDOW.total_seconds()))
+                account = await self.accounts.find_credentials(normalized_login)
             account_id, stored_hash = account if account is not None else (None, None)
             if not await verify_password(password, stored_hash, worker) or account_id is None:
                 raise InvalidCredentials()
@@ -76,34 +72,45 @@ class AuthService:
             if not await self.sessions.revoke_session(hash_token(token), datetime.now(UTC)):
                 raise InvalidCredentials()
 
-    async def get_principal(self, token: str) -> Principal | None:
-        """Ищет действующую сессию и читает роль из аккаунта."""
-        account = await self.sessions.find_session_account(hash_token(token), datetime.now(UTC))
-        if account is None:
-            return None
-        account_id, code, login, expires_at = account
-        return Principal(account_id, RoleCode(code), login, expires_at)
-
-    async def current_account(self, token: str) -> CurrentAccount:
-        """Возвращает текущий аккаунт и операции, разрешённые его ролью."""
-        async with self.transaction():
-            principal = await self._require_principal(token)
-        return CurrentAccount(
-            principal.account_id,
-            principal.login,
-            principal.expires_at,
-            allowed_operations(principal.role),
+    async def get_principal(
+        self, token: str, *, include_operations: bool = True
+    ) -> Principal | None:
+        return await self.sessions.find_session_account(
+            hash_token(token), datetime.now(UTC), include_operations=include_operations
         )
 
-    async def _require_principal(self, token: str) -> Principal:
-        """Требует действующую сессию и возвращает её владельца."""
+    async def snapshot(self, token: str) -> Principal | None:
+        if self.state is None:
+            async with self.transaction():
+                return await self.get_principal(token)
+
+        async with self.transaction():
+            principal = await self.get_principal(token, include_operations=False)
+        if principal is None:
+            return None
+        operations = await self.state.role_permissions(principal.role_id, principal.revision)
+        if operations is not None:
+            return replace(principal, operations=operations)
+
+        async with self.transaction():
+            principal = await self.get_principal(token)
+        if principal is not None:
+            await self.state.store_role_permissions(
+                principal.role_id, principal.revision, principal.operations or ()
+            )
+        return principal
+
+    async def current_account(self, token: str) -> CurrentAccount:
+        principal = await self.snapshot(token)
+        if principal is None:
+            raise InvalidCredentials()
+        return CurrentAccount(
+            principal.account_id, principal.login, principal.expires_at, principal.operations or ()
+        )
+
+    async def require_operation(self, token: str, operation: str) -> None:
         principal = await self.get_principal(token)
         if principal is None:
             raise InvalidCredentials()
-        return principal
-
-    async def require_operation(self, token: str, operation: str) -> None:
-        """Проверяет право аккаунта на операцию в текущей транзакции."""
-        principal = await self._require_principal(token)
-        if not allows_operation(principal.role, operation):
+        if operation not in (principal.operations or ()):
             raise Forbidden()

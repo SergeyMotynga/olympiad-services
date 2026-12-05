@@ -4,18 +4,32 @@ import sys
 from collections.abc import AsyncIterator, Iterator
 from os import getenv
 from pathlib import Path
+from urllib.parse import urlparse
 
 import pytest
 import pytest_asyncio
 from alembic import command
 from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
+from redis import Redis
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.engine import make_url
 
 from olympiad_access.main import app
 
 ACCESS_DIR = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def access_redis(monkeypatch: pytest.MonkeyPatch) -> None:
+    url = getenv("ACCESS_TEST_REDIS_URL", "redis://127.0.0.1:56379/15")
+    monkeypatch.setenv("ACCESS_REDIS_URL", url)
+    if getenv("ACCESS_TEST_DATABASE_URL"):
+        target = urlparse(url)
+        assert target.hostname in {"127.0.0.1", "localhost"}
+        assert target.port == 56379 and target.path == "/15"
+        with Redis.from_url(url) as cache:
+            cache.flushdb()
 
 
 @pytest.fixture(scope="session")
@@ -47,7 +61,32 @@ def test_database(database_url: str) -> Iterator[Engine]:
 def empty_accounts(test_database: Engine) -> None:
     """Очищает записи между тестами в отдельной базе."""
     with test_database.begin() as db:
-        db.execute(text("TRUNCATE sessions, accounts, login_attempts"))
+        db.execute(text("TRUNCATE sessions, accounts, role_permissions"))
+        db.execute(
+            text(
+                "DELETE FROM roles "
+                "WHERE code NOT IN ('admin', 'author', 'reviewer', 'representative')"
+            )
+        )
+        db.execute(text("DELETE FROM permissions WHERE service_code <> 'access'"))
+        operations = {
+            "author": ("tasks:list", "tasks:create", "tasks:update"),
+            "representative": ("submissions:list", "submissions:create", "submissions:update"),
+            "admin": ("tasks:print", "submissions:open"),
+        }
+        for role, codes in operations.items():
+            for code in codes:
+                db.execute(
+                    text("INSERT INTO permissions VALUES (:code, :service, :code)"),
+                    {"code": code, "service": code.split(":")[0]},
+                )
+                db.execute(
+                    text(
+                        "INSERT INTO role_permissions SELECT id, :code FROM roles WHERE code=:role"
+                    ),
+                    {"code": code, "role": role},
+                )
+        db.execute(text("UPDATE roles SET permissions_revision = permissions_revision + 1"))
 
 
 @pytest.fixture

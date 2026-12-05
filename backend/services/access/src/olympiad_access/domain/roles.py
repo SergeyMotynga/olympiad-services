@@ -1,10 +1,3 @@
-"""Коды ролей аккаунтов."""
+"""Встроенная роль для bootstrap первого администратора."""
 
-from enum import StrEnum
-
-
-class RoleCode(StrEnum):
-    ADMIN = "admin"
-    AUTHOR = "author"
-    REPRESENTATIVE = "representative"
-    REVIEWER = "reviewer"
+ADMIN_ROLE = "admin"

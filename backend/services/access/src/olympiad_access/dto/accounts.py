@@ -3,8 +3,6 @@
 from dataclasses import dataclass
 from uuid import UUID
 
-from olympiad_access.domain.roles import RoleCode
-
 
 @dataclass(frozen=True)
 class AccountRecord:
@@ -16,5 +14,5 @@ class AccountRecord:
 @dataclass(frozen=True)
 class RoleRecord:
     id: int
-    code: RoleCode
+    code: str
     name: str

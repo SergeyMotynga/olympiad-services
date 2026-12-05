@@ -7,7 +7,7 @@ from fastapi import APIRouter
 from olympiad_access.api.deps import Accounts, Token
 from olympiad_access.api.errors import account_error
 from olympiad_access.api.routes import ProtectedWriteRoute
-from olympiad_access.domain.permissions import CHANGE_ACCOUNT_ROLE, CREATE_ACCOUNT
+from olympiad_access.domain.permissions import CHANGE_ACCOUNT_ROLE, CREATE_ACCOUNT, registry
 from olympiad_access.exceptions.access import AccessError
 from olympiad_access.schemas.accounts import AccountResponse, NewAccount, RoleChange
 
@@ -15,6 +15,7 @@ router = APIRouter(prefix="/accounts", tags=["Аккаунты"], route_class=Pr
 
 
 @router.post("", status_code=201, name=CREATE_ACCOUNT)
+@registry.declare(CREATE_ACCOUNT, title="Создавать аккаунты")
 async def create_account_route(
     body: NewAccount, service: Accounts, token: Token
 ) -> AccountResponse:
@@ -29,6 +30,7 @@ async def create_account_route(
 
 
 @router.patch("/{account_id}/role", name=CHANGE_ACCOUNT_ROLE)
+@registry.declare(CHANGE_ACCOUNT_ROLE, title="Менять роль аккаунта")
 async def change_role_route(
     account_id: UUID, body: RoleChange, service: Accounts, token: Token
 ) -> AccountResponse:

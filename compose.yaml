@@ -41,8 +41,22 @@ services:
       timeout: 3s
       retries: 20
 
+  redis:
+    image: redis:7-alpine
+    networks: [access-cache]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+
   access:
     <<: *backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     build:
       context: ./backend
       args:
@@ -50,9 +64,12 @@ services:
         APP_MODULE: olympiad_access.main:app
     environment:
       DATABASE_NAME: access
+      ACCESS_REDIS_URL: redis://redis:6379/0
+      ACCESS_REGISTRATION_TOKENS: "${ACCESS_REGISTRATION_TOKENS:-}"
       DATABASE_USER: access_app
       DATABASE_PASSWORD: "${ACCESS_DB_PASSWORD:?Заполни ACCESS_DB_PASSWORD в .env}"
       ACCESS_GRPC_ADDRESS: "0.0.0.0:50051"
+    networks: [default, access-cache]
     expose: ["50051"]
     ports:
       - "127.0.0.1:8001:8000"
@@ -87,3 +104,7 @@ services:
 
 volumes:
   pg_data:
+
+networks:
+  access-cache:
+    internal: true

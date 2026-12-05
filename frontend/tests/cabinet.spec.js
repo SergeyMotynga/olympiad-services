@@ -23,6 +23,16 @@ test('администратор создаёт аккаунт, а смена р
 
   const name = 'browser.' + randomBytes(5).toString('hex')
   const password = randomBytes(20).toString('hex')
+  const roleName = 'Жюри ' + randomBytes(4).toString('hex')
+  const management = page.getByRole('region', { name: 'Управление ролями' })
+  await management.getByLabel('Код новой роли').fill('jury_' + randomBytes(5).toString('hex'))
+  await management.getByLabel('Название новой роли').fill(roleName)
+  await management.getByRole('button', { name: 'Создать роль' }).click()
+  await expect(management.getByText('Роль создана.', { exact: true })).toBeVisible()
+  const readRoles = management.getByRole('checkbox', { name: /roles:list/ })
+  await readRoles.click()
+  await expect(management.getByRole('status')).toContainText('Право выдано.')
+
   const create = page.getByRole('region', { name: 'Новый аккаунт' })
   await create.getByLabel('Логин').fill(name)
   await create.getByLabel('Пароль').fill(password)
@@ -41,7 +51,7 @@ test('администратор создаёт аккаунт, а смена р
     await login(member, name, password)
     await expect(member.getByRole('heading', { name: 'Личный кабинет' })).toBeVisible()
     await expect(member.getByRole('link', { name: 'Аккаунты' })).toHaveCount(0)
-    await expect(member.getByText('Отправка бланков', { exact: true })).toBeVisible()
+    await expect(member.getByText('У текущего аккаунта пока нет доступных операций.')).toBeVisible()
     if (process.env.UI_SCREENSHOTS) await member.screenshot({
       path: join(process.env.UI_SCREENSHOTS, 'rbac-before.png'), fullPage: true,
     })
@@ -49,11 +59,15 @@ test('администратор создаёт аккаунт, а смена р
     expect(direct.status()).toBe(404)
     expect(direct.headers()['cache-control']).toBe('no-store')
 
-    await change.getByRole('combobox').selectOption({ label: 'Составитель' })
+    await change.getByRole('combobox').selectOption({ label: roleName })
     await change.getByRole('button', { name: 'Изменить роль' }).click()
     await expect(page.getByRole('status').filter({ hasText: 'Роль изменена' })).toContainText(name)
     await member.evaluate(() => window.dispatchEvent(new Event('focus')))
-    await expect(member.getByText('Создание задач', { exact: true })).toBeVisible()
+    await expect(member.getByText('Просмотр ролей', { exact: true })).toBeVisible()
+    await readRoles.click()
+    await expect(management.getByRole('status')).toContainText('Право отозвано.')
+    await member.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect(member.getByRole('link', { name: 'Аккаунты' })).toHaveCount(0)
     await expect(member.getByText('Отправка бланков', { exact: true })).toHaveCount(0)
     if (process.env.UI_SCREENSHOTS) await member.screenshot({
       path: join(process.env.UI_SCREENSHOTS, 'rbac-after.png'), fullPage: true,

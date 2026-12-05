@@ -4,6 +4,7 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import (
+    BigInteger,
     DateTime,
     ForeignKey,
     Identity,
@@ -27,6 +28,7 @@ class Role(Base):
     id: Mapped[int] = mapped_column(SmallInteger(), Identity(), primary_key=True)
     code: Mapped[str] = mapped_column(Text(), unique=True)
     name: Mapped[str] = mapped_column(Text())
+    permissions_revision: Mapped[int] = mapped_column(BigInteger(), server_default=text("0"))
 
 
 class Account(Base):
@@ -57,11 +59,20 @@ class Session(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class LoginAttempt(Base):
-    """Счётчик для одного нормализованного логина."""
+class Permission(Base):
+    """Зарегистрированная операция сервиса."""
 
-    __tablename__ = "login_attempts"
+    __tablename__ = "permissions"
 
-    login_key: Mapped[bytes] = mapped_column(LargeBinary(), primary_key=True)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
-    attempts: Mapped[int] = mapped_column(SmallInteger())
+    code: Mapped[str] = mapped_column(String(100), primary_key=True)
+    service_code: Mapped[str] = mapped_column(String(32))
+    title: Mapped[str] = mapped_column(String(160))
+
+
+class RolePermission(Base):
+    """Право роли на одну зарегистрированную операцию."""
+
+    __tablename__ = "role_permissions"
+
+    role_id: Mapped[int] = mapped_column(ForeignKey("roles.id"), primary_key=True)
+    permission_code: Mapped[str] = mapped_column(ForeignKey("permissions.code"), primary_key=True)

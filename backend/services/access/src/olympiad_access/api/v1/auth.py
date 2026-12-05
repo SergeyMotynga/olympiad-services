@@ -9,6 +9,7 @@ from olympiad_access.exceptions.access import (
     InvalidCredentials,
     LoginRateExceeded,
     PasswordWorkBusy,
+    RateLimiterUnavailable,
 )
 from olympiad_access.schemas.auth import Credentials, CurrentAccountResponse, TokenResponse
 
@@ -58,7 +59,7 @@ async def login_route(
         session = await service.login(body.login, body.password.get_secret_value())
     except InvalidCredentials as error:
         raise unauthorized("Неверный логин или пароль.") from error
-    except (LoginRateExceeded, PasswordWorkBusy) as error:
+    except (LoginRateExceeded, PasswordWorkBusy, RateLimiterUnavailable) as error:
         raise account_error(error) from error
     if is_cabinet_request(request):
         response.set_cookie(

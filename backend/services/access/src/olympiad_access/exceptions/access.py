@@ -38,3 +38,11 @@ class LoginRateExceeded(AccessError):
 
 class PasswordWorkBusy(AccessError):
     """Вычислители bcrypt заняты."""
+
+
+class Conflict(AccessError):
+    """Конфликт с существующей записью."""
+
+
+class RateLimiterUnavailable(AccessError):
+    """Хранилище ограничений входа недоступно."""

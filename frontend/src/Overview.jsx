@@ -3,6 +3,7 @@ import { CheckCircle2, Fingerprint, KeyRound, RefreshCw, ShieldCheck } from 'luc
 const operationGroups = {
   'Доступ и роли': {
     'roles:list': 'Просмотр ролей',
+    'roles:manage': 'Управление ролями и правами',
     'accounts:create': 'Создание аккаунтов',
     'accounts:change_role': 'Смена роли аккаунта',
   },

@@ -4,7 +4,7 @@ from uuid import UUID
 
 from olympiad_access.core.security import hash_password
 from olympiad_access.domain.permissions import CHANGE_ACCOUNT_ROLE, CREATE_ACCOUNT
-from olympiad_access.domain.roles import RoleCode
+from olympiad_access.domain.roles import ADMIN_ROLE
 from olympiad_access.dto.accounts import AccountRecord
 from olympiad_access.exceptions.access import (
     AccountNotFound,
@@ -37,7 +37,7 @@ class AccountService:
         login = normalize_login(login)
         password_hash = await hash_password(validate_password(password))
         async with self.transaction():
-            admin_role = await self.roles.lock_role_id(RoleCode.ADMIN)
+            admin_role = await self.roles.lock_role_id(ADMIN_ROLE)
             if await self.accounts.role_is_assigned(admin_role):
                 raise AdminAlreadyExists("Аккаунт администратора уже существует.")
             if await self.accounts.insert_account(login, password_hash, admin_role) is None:

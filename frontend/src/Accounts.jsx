@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useState } from 'react'
 import { KeyRound, ShieldCheck, UserRoundPlus } from 'lucide-react'
 import { request } from './api.js'
+import { RolePermissions } from './RolePermissions.jsx'
 
 const roleNames = { admin: 'Администратор', author: 'Составитель', representative: 'Представитель', reviewer: 'Проверяющий' }
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
@@ -102,6 +103,8 @@ export function Accounts({ account, onSessionChange }) {
           <div className="section-title"><span className="section-icon"><ShieldCheck size={19} /></span><h2>Роли</h2></div>
           <ul>{roles.items.map((role) => <li key={role.id}>{roleNames[role.code] ?? role.name}</li>)}</ul>
         </section>
+        {operations.has('roles:manage') && <RolePermissions roles={roles.items} onSessionChange={onSessionChange}
+          onCreated={(created) => setRoles((current) => ({ items: [...current.items, created] }))} />}
         <div className="account-forms">
           {operations.has('accounts:create') && <AccountForm roles={roles.items} pending={pending} setPending={setPending} onSaved={showResult} onSessionChange={onSessionChange} />}
           {operations.has('accounts:change_role') && <AccountForm key={result?.saved.id} roles={roles.items} isChange target={result?.saved.id} pending={pending} setPending={setPending} onSaved={showResult} onSessionChange={onSessionChange} />}

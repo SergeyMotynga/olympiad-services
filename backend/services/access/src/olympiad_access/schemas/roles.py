@@ -1,13 +1,30 @@
-"""Схема записи справочника ролей в HTTP API."""
+"""HTTP-контракты ролей и каталога операций."""
 
-from pydantic import BaseModel, ConfigDict
+from typing import Annotated
 
-from olympiad_access.domain.roles import RoleCode
+from pydantic import BaseModel, ConfigDict, StringConstraints
+
+
+class NewRole(BaseModel):
+    code: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{1,31}$")]
+    name: Annotated[
+        str,
+        StringConstraints(
+            strip_whitespace=True, min_length=1, max_length=100, pattern=r"^[^\x00]+$"
+        ),
+    ]
 
 
 class RoleResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    code: RoleCode
+    code: str
     name: str
+
+
+class PermissionResponse(BaseModel):
+    code: str
+    service_code: str
+    title: str
+    assignable: bool
