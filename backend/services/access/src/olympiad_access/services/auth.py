@@ -1,5 +1,7 @@
 """Вход и хранение сессий."""
 
+from asyncio import CancelledError
+from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from secrets import token_urlsafe
@@ -51,13 +53,28 @@ class AuthService:
         with password_worker() as worker:
             if self.state is None:
                 raise RateLimiterUnavailable()
-            if not await self.state.claim(hash_token(normalized_login), LOGIN_LIMIT, LOGIN_WINDOW):
-                raise LoginRateExceeded(LOGIN_WINDOW)
-            async with self.transaction():
-                account = await self.accounts.find_credentials(normalized_login)
-            account_id, stored_hash = account if account is not None else (None, None)
-            if not await verify_password(password, stored_hash, worker) or account_id is None:
-                raise InvalidCredentials()
+            login_key = hash_token(normalized_login)
+            attempt_id = token_urlsafe(16)
+            try:
+                retry_after = await self.state.reserve_login_attempt(
+                    login_key, attempt_id, LOGIN_LIMIT, LOGIN_WINDOW
+                )
+                if retry_after:
+                    raise LoginRateExceeded(retry_after)
+
+                async with self.transaction():
+                    account = await self.accounts.find_credentials(normalized_login)
+                account_id, stored_hash = account if account is not None else (None, None)
+                matches = await verify_password(password, stored_hash, worker)
+                if account_id is None or not matches:
+                    raise InvalidCredentials()
+            except (InvalidCredentials, LoginRateExceeded):
+                raise
+            except (Exception, CancelledError):
+                with suppress(RateLimiterUnavailable):
+                    await self.state.release_login_attempt(login_key, attempt_id)
+                raise
+            await self.state.release_login_attempt(login_key, attempt_id)
 
         token = token_urlsafe(32)
         now = datetime.now(UTC)

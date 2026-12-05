@@ -6,8 +6,10 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from httpx import AsyncClient
 from redis.asyncio import Redis
+from redis.exceptions import RedisError
 
 from olympiad_access.core.security import hash_token
+from olympiad_access.repositories.redis_state import RedisAccessState
 
 
 @pytest.mark.asyncio
@@ -21,15 +23,74 @@ async def test_login_limit_uses_normalized_key_and_expires(
         "/auth/login", json={"login": "MISSING.LOGIN", "password": "bad-pass"}
     )
     assert result.status_code == 429
-    assert result.headers["retry-after"] == "60"
+    assert 0 < int(result.headers["retry-after"]) <= 60
     async with Redis.from_url(environ["ACCESS_REDIS_URL"]) as redis:
-        key = "access:login:" + hash_token("missing.login").hex()
+        key = "access:login:attempts:" + hash_token("missing.login").hex()
         assert 0 < await redis.ttl(key) <= 60
+        await redis.expire(key, 5)
+        retry_limited = await client.post(
+            "/auth/login", json={"login": "missing.login", "password": "bad-pass"}
+        )
+        assert retry_limited.status_code == 429
+        assert 0 < int(retry_limited.headers["retry-after"]) <= 5
         await redis.expire(key, 0)
     retry = await client.post(
         "/auth/login", json={"login": "missing.login", "password": "bad-pass"}
     )
     assert retry.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_successful_logins_do_not_spend_or_reset_failure_budget(
+    client: AsyncClient, admin_account: tuple[str, str]
+) -> None:
+    login, password = admin_account
+    wrong = {"login": login, "password": "other-password"}
+    correct = {"login": login, "password": password}
+
+    assert (await client.post("/auth/login", json=wrong)).status_code == 401
+    for _ in range(7):
+        assert (await client.post("/auth/login", json=correct)).status_code == 200
+    for _ in range(5):
+        assert (await client.post("/auth/login", json=wrong)).status_code == 401
+    assert (await client.post("/auth/login", json=wrong)).status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_successful_password_does_not_issue_session_when_release_fails(
+    client: AsyncClient, admin_account: tuple[str, str]
+) -> None:
+    login, password = admin_account
+    with patch.object(Redis, "srem", AsyncMock(side_effect=RedisError("unavailable"))):
+        response = await client.post("/auth/login", json={"login": login, "password": password})
+    assert response.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_cancelled_reservation_does_not_spend_failure_budget(client: AsyncClient) -> None:
+    resume = get_running_loop().create_future()
+    reserved = get_running_loop().create_future()
+    reserve = RedisAccessState.reserve_login_attempt
+
+    async def hold_reservation(
+        state: RedisAccessState, key: bytes, attempt_id: str, limit: int, window: int
+    ) -> int:
+        result = await reserve(state, key, attempt_id, limit, window)
+        reserved.set_result(None)
+        await resume
+        return result
+
+    payload = {"login": "cancelled.login", "password": "bad-pass"}
+    with patch.object(RedisAccessState, "reserve_login_attempt", hold_reservation):
+        pending = create_task(client.post("/auth/login", json=payload))
+        await wait_for(reserved, 4)
+        pending.cancel()
+        with pytest.raises(CancelledError):
+            await pending
+
+    for _ in range(6):
+        assert (await client.post("/auth/login", json=payload)).status_code == 401
+    assert (await client.post("/auth/login", json=payload)).status_code == 429
 
 
 @pytest.mark.asyncio

@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { request } from './api.js'
 
 export function RolePermissions({ roles, onCreated, onSessionChange }) {
+  const dropdown = useRef(null)
   const [selected, setSelected] = useState('')
   const [state, setState] = useState({ loading: false })
   const [busy, setBusy] = useState(false)
@@ -18,6 +20,15 @@ export function RolePermissions({ roles, onCreated, onSessionChange }) {
   for (const { title } of state.catalog ?? []) {
     titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1)
   }
+
+  useEffect(() => {
+    function closeOutside(event) {
+      const field = dropdown.current
+      if (field?.open && !field.contains(event.target)) field.open = false
+    }
+    document.addEventListener('click', closeOutside)
+    return () => document.removeEventListener('click', closeOutside)
+  }, [])
 
   useEffect(() => {
     if (!selected) return
@@ -112,19 +123,33 @@ export function RolePermissions({ roles, onCreated, onSessionChange }) {
     {selected && state.catalog && <form onSubmit={savePermissions}>
       {role?.code === 'admin' && <p>Администратор имеет все зарегистрированные права.</p>}
       {state.catalog.length === 0 && <p>В каталоге пока нет операций.</p>}
-      {state.catalog.length > 0 && <fieldset disabled={busy || role?.code === 'admin'} className="permission-options">
-        <legend>Операции роли</legend>
-        {state.catalog.map(({ code, title, assignable }) => <label key={code}>
-          <input type="checkbox" disabled={!assignable} checked={selection.includes(code)}
-            onChange={(event) => {
-              const { checked } = event.target
-              setSelection((current) => checked ? [...current, code] : current.filter((value) => value !== code))
-              setNotice('')
-            }} />
-          <span>{title}{titleCounts.get(title) > 1 && <small>{code}</small>}
-            {!assignable && <small>Только администратор</small>}</span>
-        </label>)}
-      </fieldset>}
+      {state.catalog.length > 0 && <details className="permission-select" ref={dropdown}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || !event.currentTarget.open) return
+          event.currentTarget.open = false
+          event.currentTarget.querySelector('summary').focus()
+        }}>
+        <summary>
+          <span>Операции роли</span>
+          <span className="permission-select-count">
+            {role?.code === 'admin' ? 'Все операции' : 'Выбрано ' + selection.length}
+            <ChevronDown size={18} aria-hidden="true" />
+          </span>
+        </summary>
+        <fieldset disabled={busy || role?.code === 'admin'} className="permission-options"
+          aria-label="Операции роли">
+          {state.catalog.map(({ code, title, assignable }) => <label key={code}>
+            <input type="checkbox" disabled={!assignable} checked={selection.includes(code)}
+              onChange={(event) => {
+                const { checked } = event.target
+                setSelection((current) => checked ? [...current, code] : current.filter((value) => value !== code))
+                setNotice('')
+              }} />
+            <span>{title}{titleCounts.get(title) > 1 && <small>{code}</small>}
+              {!assignable && <small>Только администратор</small>}</span>
+          </label>)}
+        </fieldset>
+      </details>}
       {role?.code !== 'admin' && state.catalog.some(({ assignable }) => assignable) &&
         <button className="primary" disabled={busy || !dirty}>Сохранить права</button>}
     </form>}

@@ -138,6 +138,20 @@ label small { display: block; margin-top: 4px; color: var(--muted); font-weight:
 }
 
 .role-management { display: grid; gap: 14px; margin-bottom: 18px; }
-.role-management .permission-options { margin-top: 0; gap: 5px; }
+.permission-select { margin-bottom: 12px; }
+.permission-select summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 44px; padding: 8px 11px; border: 1px solid var(--slate-300);
+  border-radius: var(--radius); background: var(--surface); cursor: pointer; list-style: none;
+  font-size: .89rem; font-weight: 600;
+}
+.permission-select summary::-webkit-details-marker { display: none; }
+.permission-select-count { display: flex; align-items: center; gap: 8px; color: var(--muted); font-weight: 400; }
+.permission-select[open] .permission-select-count svg { transform: rotate(180deg); }
+.role-management .permission-options {
+  margin: 4px 0 0; padding: 3px 11px; max-height: min(17rem, 45vh); overflow: auto;
+  border: 1px solid var(--slate-300); border-radius: var(--radius); background: var(--surface);
+}
+.permission-options label + label { border-top: 1px solid var(--slate-300); }
 .permission-options label { display: flex; gap: 10px; align-items: start; min-height: 44px; padding: 8px 0; }
 .permission-options input { width: 18px; min-height: 18px; margin: 2px 0 0; flex: none; }
