@@ -15,6 +15,29 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    services:
+      tasks-print-redis:
+        image: redis:7-alpine
+        ports:
+          - 56380:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 15
+      tasks-print-postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: tasks_print_test
+          POSTGRES_USER: tasks_print_test_app
+          POSTGRES_PASSWORD: tasks_print_test
+        ports:
+          - 55433:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U tasks_print_test_app -d tasks_print_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +47,16 @@ jobs:
         with:
           version: "0.12.7"
           working-directory: backend
+      - name: Подготовить шрифт для тестов печати
+        run: |
+          if [ ! -r /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends fonts-dejavu-core
+          fi
       - name: Проверить поведение
+        env:
+          TASKS_PRINT_TEST_DATABASE_URL: postgresql+asyncpg://tasks_print_test_app:tasks_print_test@127.0.0.1:55433/tasks_print_test
+          TASKS_PRINT_TEST_REDIS_URL: redis://127.0.0.1:56380/0
         run: uv run --locked --all-packages pytest
       - name: Проверить формат и стиль
         run: |

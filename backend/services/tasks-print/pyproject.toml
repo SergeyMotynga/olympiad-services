@@ -2,7 +2,7 @@
 name = "olympiad-tasks-print"
 version = "0.1.0"
 requires-python = ">=3.12,<3.13"
-dependencies = ["olympiad-runtime"]
+dependencies = ["olympiad-runtime", "redis>=7.4,<8", "reportlab>=4.4,<5"]
 
 [tool.uv.sources]
 olympiad-runtime = { workspace = true }
