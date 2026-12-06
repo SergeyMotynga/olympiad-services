@@ -3,7 +3,9 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from olympiad_tasks_print.models.printing import PrintSet
+from olympiad_tasks_print.domain.formats import BonusCode, PrintFormat
+from olympiad_tasks_print.dto.printing import PrintSetRecord, PrintSheetRecord
+from olympiad_tasks_print.models.printing import PrintSet, PrintSheet
 
 
 class PrintRepository:
@@ -12,8 +14,42 @@ class PrintRepository:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
-    def add(self, print_set: PrintSet) -> None:
-        self.db.add(print_set)
+    def add(self, print_set: PrintSetRecord) -> None:
+        sheets = [
+            PrintSheet(
+                id=sheet.id,
+                set_id=print_set.id,
+                position=position,
+                task_id=sheet.task_id,
+                task_number=sheet.task_number,
+                attempt_number=sheet.attempt_number,
+                bonus=sheet.bonus.value if sheet.bonus is not None else None,
+                qr_data=sheet.qr_data,
+            )
+            for position, sheet in enumerate(print_set.sheets, 1)
+        ]
+        self.db.add(
+            PrintSet(
+                id=print_set.id,
+                team_number=print_set.team_number,
+                format=print_set.format.value,
+                sheets=sheets,
+            )
+        )
 
-    async def get(self, set_id: UUID) -> PrintSet | None:
-        return await self.db.get(PrintSet, set_id, options=(selectinload(PrintSet.sheets),))
+    async def get(self, set_id: UUID) -> PrintSetRecord | None:
+        stored = await self.db.get(PrintSet, set_id, options=(selectinload(PrintSet.sheets),))
+        if stored is None:
+            return None
+        sheets = tuple(
+            PrintSheetRecord(
+                sheet.id,
+                sheet.task_id,
+                sheet.task_number,
+                sheet.attempt_number,
+                BonusCode(sheet.bonus) if sheet.bonus is not None else None,
+                sheet.qr_data,
+            )
+            for sheet in stored.sheets
+        )
+        return PrintSetRecord(stored.id, stored.team_number, PrintFormat(stored.format), sheets)

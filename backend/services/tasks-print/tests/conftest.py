@@ -8,6 +8,7 @@ import pytest_asyncio
 from alembic import command
 from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
+from redis.asyncio import Redis
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
@@ -46,18 +47,55 @@ async def check_access(token: str, operation: str) -> UUID | None:
     return None
 
 
-@pytest_asyncio.fixture
-async def client(database_url: str) -> AsyncIterator[AsyncClient]:
-    """Отправляет запросы через публичный HTTP-интерфейс с тестовой БД."""
+class MemoryPdfCache:
+    def __init__(self, documents: dict[UUID, bytes]) -> None:
+        self.documents = documents
+
+    async def get(self, set_id: UUID) -> bytes | None:
+        return self.documents.get(set_id)
+
+    async def store(self, set_id: UUID, pdf: bytes) -> None:
+        self.documents[set_id] = pdf
+
+
+@pytest.fixture
+def pdf_documents() -> dict[UUID, bytes]:
+    return {}
+
+
+@pytest.fixture
+def clean_tasks(database_url: str) -> None:
+    """Очищает отдельную БД перед HTTP-сценарием."""
     engine = create_engine(make_url(database_url).set(drivername="postgresql+psycopg"))
     try:
         with engine.begin() as connection:
             connection.execute(text("TRUNCATE print_sets, tasks CASCADE"))
     finally:
         engine.dispose()
-    app = create_tasks_app(check_access)
+
+
+@pytest_asyncio.fixture
+async def client(clean_tasks: None, pdf_documents: dict[UUID, bytes]) -> AsyncIterator[AsyncClient]:
+    app = create_tasks_app(check_access, pdf_cache=MemoryPdfCache(pdf_documents))
     async with (
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http,
     ):
         yield http
+
+
+@pytest_asyncio.fixture
+async def redis_client(
+    clean_tasks: None, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[tuple[AsyncClient, Redis]]:
+    url = getenv("TASKS_PRINT_TEST_REDIS_URL")
+    if url is None:
+        pytest.skip("Для проверки кеша задай TASKS_PRINT_TEST_REDIS_URL.")
+    monkeypatch.setenv("TASKS_PRINT_REDIS_URL", url)
+    app = create_tasks_app(check_access)
+    async with (
+        Redis.from_url(url) as cache,
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http,
+    ):
+        yield http, cache

@@ -13,6 +13,7 @@ from olympiad_tasks_print.exceptions.tasks import (
 
 def register_handlers(app: FastAPI) -> None:
     """Возвращает одинаковый 404 для запрещённых и отсутствующих ресурсов."""
+    app.add_exception_handler(404, access_denied)
     app.add_exception_handler(AccessDenied, access_denied)
     app.add_exception_handler(TaskNotFound, access_denied)
     app.add_exception_handler(PrintSetNotFound, access_denied)

@@ -12,8 +12,7 @@ from reportlab.pdfbase.pdfmetrics import registerFont
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 
-from olympiad_tasks_print.domain.formats import BonusCode
-from olympiad_tasks_print.models.printing import PrintSet, PrintSheet
+from olympiad_tasks_print.dto.printing import PrintSetRecord, PrintSheetRecord
 
 COLUMNS = 2
 ROWS = 5
@@ -37,7 +36,13 @@ def label_font() -> str:
 
 
 def draw_sheet(
-    canvas: Canvas, sheet: PrintSheet, team_number: int, x: float, y: float, w: float, h: float
+    canvas: Canvas,
+    sheet: PrintSheetRecord,
+    team_number: int,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
 ) -> None:
     canvas.setStrokeColorRGB(0.42, 0.42, 0.42)
     canvas.setLineWidth(0.5)
@@ -48,7 +53,7 @@ def draw_sheet(
     canvas.setFont(label_font(), 9)
     canvas.drawString(left, top, f"Команда {team_number}")
     if sheet.bonus is not None:
-        canvas.drawString(left, top - 5 * mm, f"Бонус {BonusCode(sheet.bonus).label}")
+        canvas.drawString(left, top - 5 * mm, f"Бонус {sheet.bonus.label}")
         canvas.drawString(left, top - 10 * mm, "Номер задачи: ______")
     else:
         canvas.drawString(left, top - 5 * mm, f"Задача {sheet.task_number}")
@@ -73,7 +78,7 @@ def draw_sheet(
     renderPDF.draw(drawing, canvas, qr_x, y + (h - QR_SIZE) / 2)
 
 
-def render_print_set(print_set: PrintSet) -> bytes:
+def render_print_set(print_set: PrintSetRecord) -> bytes:
     """Формирует A4 из выданных бланков без изменения их QR."""
     page_width, page_height = A4
     width = (page_width - 2 * MARGIN - (COLUMNS - 1) * GAP) / COLUMNS

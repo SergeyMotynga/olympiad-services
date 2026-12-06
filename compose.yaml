@@ -36,8 +36,19 @@ services:
     ports:
       - "127.0.0.1:8001:8000"
 
+  tasks-print-cache:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    networks: [tasks-cache]
+
   tasks-print:
     <<: *backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      tasks-print-cache:
+        condition: service_started
+    networks: [default, tasks-cache]
     build:
       context: ./backend
       args:
@@ -45,6 +56,7 @@ services:
         APP_MODULE: olympiad_tasks_print.main:app
     environment:
       DATABASE_URL: postgresql+asyncpg://tasks_print_app:tasks_print_local@postgres:5432/tasks_print
+      TASKS_PRINT_REDIS_URL: redis://tasks-print-cache:6379/0
     ports:
       - "127.0.0.1:8002:8000"
 
@@ -62,3 +74,7 @@ services:
 
 volumes:
   pg_data:
+
+networks:
+  tasks-cache:
+    internal: true

@@ -1,10 +1,15 @@
 import json
+from asyncio import create_task, get_running_loop, wait_for
+from threading import Event
 from uuid import UUID
 
 import pypdfium2 as pdfium  # type: ignore[import-untyped]
 import pytest
 import zxingcpp
 from httpx import AsyncClient
+
+from olympiad_tasks_print.dto.printing import PrintSetRecord
+from olympiad_tasks_print.services.pdf import render_print_set
 
 ADMIN = {"Authorization": "Bearer admin"}
 AUTHOR = {"Authorization": "Bearer author"}
@@ -79,6 +84,67 @@ async def test_domino_has_two_attempts_and_keeps_qr_when_reprinted(client: Async
     assert reprinted.status_code == 200
     assert decode_pdf(reprinted.content) == [page]
     assert (await client.post("/print-sets", headers=ADMIN, json=request)).status_code == 410
+
+
+@pytest.mark.asyncio
+async def test_cached_pdf_requires_live_access_and_recovers_after_a_miss(
+    client: AsyncClient, pdf_documents: dict[UUID, bytes]
+) -> None:
+    [task_id] = await create_tasks(client, 1)
+    issued = await client.post(
+        "/print-sets",
+        headers=ADMIN,
+        json={"team_number": 2, "format": "standard", "task_ids": [task_id]},
+    )
+    assert issued.status_code == 201
+    path = issued.headers["location"]
+    set_id = UUID(path.split("/")[-1])
+    assert pdf_documents[set_id] == issued.content
+
+    pdf_documents[set_id] = b"%PDF-1.4 cached bytes"
+    denied = await client.get(f"{path}/pdf", headers=AUTHOR)
+    assert denied.status_code == 404
+    unavailable = await client.get(f"{path}/pdf", headers={"Authorization": "Bearer unavailable"})
+    assert unavailable.status_code == 503
+    from_cache = await client.get(f"{path}/pdf", headers=ADMIN)
+    assert from_cache.content == b"%PDF-1.4 cached bytes"
+
+    pdf_documents.clear()
+    recovered = await client.get(f"{path}/pdf", headers=ADMIN)
+    assert decode_pdf(recovered.content) == decode_pdf(issued.content)
+    assert pdf_documents[set_id] == recovered.content
+
+
+@pytest.mark.asyncio
+async def test_deletion_during_render_prevents_issuing_and_caching_a_set(
+    client: AsyncClient, pdf_documents: dict[UUID, bytes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loop = get_running_loop()
+    started = loop.create_future()
+    resume = Event()
+
+    def hold_render(print_set: PrintSetRecord) -> bytes:
+        loop.call_soon_threadsafe(started.set_result, None)
+        assert resume.wait(timeout=10)
+        return render_print_set(print_set)
+
+    monkeypatch.setattr("olympiad_tasks_print.wiring.render_print_set", hold_render)
+    [task_id] = await create_tasks(client, 1)
+    pending = create_task(
+        client.post(
+            "/print-sets",
+            headers=ADMIN,
+            json={"team_number": 2, "format": "standard", "task_ids": [task_id]},
+        )
+    )
+    try:
+        await wait_for(started, 5)
+        assert (await client.delete(f"/tasks/{task_id}", headers=AUTHOR)).status_code == 204
+    finally:
+        resume.set()
+    rejected = await wait_for(pending, 10)
+    assert rejected.status_code == 410
+    assert pdf_documents == {}
 
 
 @pytest.mark.asyncio

@@ -1,35 +1,47 @@
 from asyncio import to_thread
+from collections.abc import Callable
 from json import dumps
 from uuid import UUID, uuid4
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from olympiad_tasks_print.domain.formats import BonusCode, PrintFormat
-from olympiad_tasks_print.dto.printing import PrintSelection
+from olympiad_tasks_print.domain.operations import PRINT_SHEETS
+from olympiad_tasks_print.dto.printing import PrintSelection, PrintSetRecord, PrintSheetRecord
 from olympiad_tasks_print.exceptions.tasks import (
     InvalidPrintSelection,
     PrintSetNotFound,
     TaskDeleted,
     TaskNotFound,
 )
-from olympiad_tasks_print.models.printing import PrintSet, PrintSheet
-from olympiad_tasks_print.repositories.printing import PrintRepository
-from olympiad_tasks_print.repositories.tasks import TaskRepository
 from olympiad_tasks_print.services.access import AuthorizationService
-from olympiad_tasks_print.services.pdf import render_print_set
+from olympiad_tasks_print.services.storage import (
+    PdfCache,
+    PrintStore,
+    TaskAvailability,
+    Transaction,
+)
 
 
 class PrintService:
     """Выпускает бланки, сохраняет их QR и формирует PDF для печати."""
 
-    def __init__(self, db: AsyncSession, authorization: AuthorizationService) -> None:
-        self.db = db
+    def __init__(
+        self,
+        transaction: Transaction,
+        tasks: TaskAvailability,
+        print_sets: PrintStore,
+        authorization: AuthorizationService,
+        render_pdf: Callable[[PrintSetRecord], bytes],
+        cache: PdfCache | None,
+    ) -> None:
+        self.transaction = transaction
         self.authorization = authorization
-        self.tasks = TaskRepository(db)
-        self.print_sets = PrintRepository(db)
+        self.render_pdf = render_pdf
+        self.cache = cache
+        self.tasks = tasks
+        self.print_sets = print_sets
 
     async def create(self, token: str, selection: PrintSelection) -> tuple[UUID, bytes]:
-        await self.authorization.require(token, "tasks:print")
+        await self.authorization.require(token, PRINT_SHEETS)
         if not selection.task_ids:
             raise InvalidPrintSelection("Выбери хотя бы одну задачу.")
         if any(count < 0 for count in selection.bonus_counts.values()):
@@ -39,13 +51,15 @@ class PrintService:
         if len(set(selection.task_ids)) != len(selection.task_ids):
             raise InvalidPrintSelection("Добавь каждую задачу в комплект один раз.")
 
-        async with self.db.begin():
+        async with self.transaction():
             await self._check_tasks(selection.task_ids, lock=False)
         print_set, pdf = await to_thread(self._build_pdf, selection)
-        async with self.db.begin():
+        async with self.transaction():
             # Задачу могли удалить, пока формировался PDF.
             await self._check_tasks(selection.task_ids, lock=True)
             self.print_sets.add(print_set)
+        if self.cache is not None:
+            await self.cache.store(print_set.id, pdf)
         return print_set.id, pdf
 
     async def _check_tasks(self, task_ids: list[UUID], *, lock: bool) -> None:
@@ -55,47 +69,67 @@ class PrintService:
         if any(deleted_at is not None for _, deleted_at in selected):
             raise TaskDeleted()
 
-    @classmethod
-    def _build_pdf(cls, selection: PrintSelection) -> tuple[PrintSet, bytes]:
-        print_set = PrintSet(
-            id=uuid4(), team_number=selection.team_number, format=selection.format.value, sheets=[]
-        )
-        for number, task_id in enumerate(selection.task_ids, 1):
-            for attempt in selection.format.attempts:
-                cls._add_sheet(print_set, task_id=task_id, task_number=number, attempt=attempt)
-        for bonus in BonusCode:
-            for _ in range(selection.bonus_counts.get(bonus, 0)):
-                cls._add_sheet(print_set, bonus=bonus)
-        return print_set, render_print_set(print_set)
+    def _build_pdf(self, selection: PrintSelection) -> tuple[PrintSetRecord, bytes]:
+        print_set = self._issue_print_set(selection)
+        return print_set, self.render_pdf(print_set)
 
-    async def get(self, token: str, set_id: UUID) -> PrintSet:
-        await self.authorization.require(token, "tasks:print")
-        async with self.db.begin():
+    @classmethod
+    def _issue_print_set(cls, selection: PrintSelection) -> PrintSetRecord:
+        set_id = uuid4()
+        sheets = [
+            cls._issue_sheet(
+                set_id, selection, task_id=task_id, task_number=number, attempt=attempt
+            )
+            for number, task_id in enumerate(selection.task_ids, 1)
+            for attempt in selection.format.attempts
+        ]
+        for bonus in BonusCode:
+            sheets.extend(
+                cls._issue_sheet(set_id, selection, bonus=bonus)
+                for _ in range(selection.bonus_counts.get(bonus, 0))
+            )
+        return PrintSetRecord(set_id, selection.team_number, selection.format, tuple(sheets))
+
+    async def get(self, token: str, set_id: UUID) -> PrintSetRecord:
+        await self.authorization.require(token, PRINT_SHEETS)
+        return await self._stored_print_set(set_id)
+
+    async def _stored_print_set(self, set_id: UUID) -> PrintSetRecord:
+        async with self.transaction():
             print_set = await self.print_sets.get(set_id)
             if print_set is None:
                 raise PrintSetNotFound()
         return print_set
 
     async def reprint(self, token: str, set_id: UUID) -> bytes:
-        print_set = await self.get(token, set_id)
-        return await to_thread(render_print_set, print_set)
+        await self.authorization.require(token, PRINT_SHEETS)
+        if self.cache is not None:
+            cached = await self.cache.get(set_id)
+            if cached is not None:
+                return cached
+        print_set = await self._stored_print_set(set_id)
+        pdf = await to_thread(self.render_pdf, print_set)
+        if self.cache is not None:
+            await self.cache.store(set_id, pdf)
+        return pdf
 
     @staticmethod
-    def _add_sheet(
-        print_set: PrintSet,
+    def _issue_sheet(
+        set_id: UUID,
+        selection: PrintSelection,
         *,
         task_id: UUID | None = None,
         task_number: int | None = None,
         attempt: int | None = None,
         bonus: BonusCode | None = None,
-    ) -> None:
+    ) -> PrintSheetRecord:
         sheet_id = uuid4()
         payload: dict[str, int | str] = {
             "version": 1,
-            "set_id": str(print_set.id),
+            "set_id": str(set_id),
             "sheet_id": str(sheet_id),
-            "team_number": print_set.team_number,
-            "format": print_set.format,
+            "team_number": selection.team_number,
+            "format": selection.format.value,
         }
         if task_id is not None:
             payload["task_id"] = str(task_id)
@@ -103,14 +137,11 @@ class PrintService:
             payload["attempt_number"] = attempt
         if bonus is not None:
             payload["bonus"] = bonus.value
-        print_set.sheets.append(
-            PrintSheet(
-                id=sheet_id,
-                position=len(print_set.sheets) + 1,
-                task_id=task_id,
-                task_number=task_number,
-                attempt_number=attempt,
-                bonus=bonus,
-                qr_data=dumps(payload, separators=(",", ":")),
-            )
+        return PrintSheetRecord(
+            id=sheet_id,
+            task_id=task_id,
+            task_number=task_number,
+            attempt_number=attempt,
+            bonus=bonus,
+            qr_data=dumps(payload, separators=(",", ":")),
         )

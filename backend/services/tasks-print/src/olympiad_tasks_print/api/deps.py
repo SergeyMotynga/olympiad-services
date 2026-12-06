@@ -8,6 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from olympiad_tasks_print.services.access import AccessChecker, AuthorizationService
 from olympiad_tasks_print.services.catalog import CatalogService
 from olympiad_tasks_print.services.printing import PrintService
+from olympiad_tasks_print.services.storage import PdfCache
+from olympiad_tasks_print.wiring import build_catalog, build_printing
 
 bearer = HTTPBearer(auto_error=False)
 
@@ -37,14 +39,15 @@ Token = Annotated[str, Depends(require_token)]
 
 
 def get_catalog(db: Database, authorization: Authorization) -> CatalogService:
-    return CatalogService(db, authorization)
+    return build_catalog(db, authorization)
 
 
 Catalog = Annotated[CatalogService, Depends(get_catalog)]
 
 
-def get_printing(db: Database, authorization: Authorization) -> PrintService:
-    return PrintService(db, authorization)
+def get_printing(request: Request, db: Database, authorization: Authorization) -> PrintService:
+    cache: PdfCache | None = request.app.state.pdf_cache
+    return build_printing(db, authorization, cache)
 
 
 Printing = Annotated[PrintService, Depends(get_printing)]

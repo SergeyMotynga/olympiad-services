@@ -12,3 +12,21 @@ class PrintSelection:
     format: PrintFormat
     task_ids: list[UUID]
     bonus_counts: dict[BonusCode, int] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class PrintSheetRecord:
+    id: UUID
+    task_id: UUID | None
+    task_number: int | None
+    attempt_number: int | None
+    bonus: BonusCode | None
+    qr_data: str
+
+
+@dataclass(frozen=True)
+class PrintSetRecord:
+    id: UUID
+    team_number: int
+    format: PrintFormat
+    sheets: tuple[PrintSheetRecord, ...]

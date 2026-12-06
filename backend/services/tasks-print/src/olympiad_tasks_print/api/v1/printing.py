@@ -3,18 +3,19 @@ from uuid import UUID
 from fastapi import APIRouter, Response
 
 from olympiad_tasks_print.api.deps import Printing, Token
-from olympiad_tasks_print.domain.formats import PrintFormat
+from olympiad_tasks_print.api.routes import ProtectedTaskRoute
+from olympiad_tasks_print.domain.operations import PRINT_SHEETS
 from olympiad_tasks_print.dto.printing import PrintSelection
 from olympiad_tasks_print.schemas.printing import NumberedTask, PrintSetRequest, PrintSetResponse
 
-router = APIRouter(prefix="/print-sets", tags=["Печать бланков"])
+router = APIRouter(prefix="/print-sets", tags=["Печать бланков"], route_class=ProtectedTaskRoute)
 
 
 class PDFResponse(Response):
     media_type = "application/pdf"
 
 
-@router.post("", status_code=201, response_class=PDFResponse)
+@router.post("", status_code=201, response_class=PDFResponse, name=PRINT_SHEETS)
 async def create_print_set(data: PrintSetRequest, token: Token, printing: Printing) -> PDFResponse:
     selection = PrintSelection(data.team_number, data.format, data.task_ids, data.bonus_counts)
     set_id, pdf = await printing.create(token, selection)
@@ -28,7 +29,7 @@ async def create_print_set(data: PrintSetRequest, token: Token, printing: Printi
     )
 
 
-@router.get("/{set_id}")
+@router.get("/{set_id}", name=PRINT_SHEETS)
 async def get_print_set(set_id: UUID, token: Token, printing: Printing) -> PrintSetResponse:
     print_set = await printing.get(token, set_id)
     task_ids = {
@@ -39,14 +40,14 @@ async def get_print_set(set_id: UUID, token: Token, printing: Printing) -> Print
     return PrintSetResponse(
         id=set_id,
         team_number=print_set.team_number,
-        format=PrintFormat(print_set.format),
+        format=print_set.format,
         tasks=[
             NumberedTask(number=number, task_id=task_id) for number, task_id in task_ids.items()
         ],
     )
 
 
-@router.get("/{set_id}/pdf", response_class=PDFResponse)
+@router.get("/{set_id}/pdf", response_class=PDFResponse, name=PRINT_SHEETS)
 async def reprint_set(set_id: UUID, token: Token, printing: Printing) -> PDFResponse:
     pdf = await printing.reprint(token, set_id)
     return PDFResponse(
