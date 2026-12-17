@@ -4,18 +4,20 @@ from fastapi import APIRouter
 
 from olympiad_tasks_print.api.deps import Catalog, Token
 from olympiad_tasks_print.api.routes import ProtectedTaskRoute
-from olympiad_tasks_print.domain.operations import CREATE_TASK, LIST_TASKS, UPDATE_TASK
+from olympiad_tasks_print.domain.operations import CREATE_TASK, LIST_TASKS, UPDATE_TASK, registry
 from olympiad_tasks_print.schemas.tasks import TaskChanges, TaskContent, TaskResponse
 
 router = APIRouter(prefix="/tasks", tags=["Каталог задач"], route_class=ProtectedTaskRoute)
 
 
 @router.post("", status_code=201, name=CREATE_TASK)
+@registry.declare(CREATE_TASK, title="Создавать задачи")
 async def create_task(data: TaskContent, token: Token, catalog: Catalog) -> TaskResponse:
     return TaskResponse.model_validate(await catalog.create(token, data.statement, data.answer))
 
 
 @router.get("", name=LIST_TASKS)
+@registry.declare(LIST_TASKS, title="Читать каталог задач")
 async def list_tasks(token: Token, catalog: Catalog) -> list[TaskResponse]:
     return [TaskResponse.model_validate(task) for task in await catalog.list_active(token)]
 
@@ -26,6 +28,7 @@ async def get_task(task_id: UUID, token: Token, catalog: Catalog) -> TaskRespons
 
 
 @router.patch("/{task_id}", name=UPDATE_TASK)
+@registry.declare(UPDATE_TASK, title="Редактировать и удалять задачи")
 async def update_task(
     task_id: UUID, changes: TaskChanges, token: Token, catalog: Catalog
 ) -> TaskResponse:

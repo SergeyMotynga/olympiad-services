@@ -1,5 +1,6 @@
 from uuid import UUID
 
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -14,7 +15,17 @@ class PrintRepository:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
-    def add(self, print_set: PrintSetRecord) -> None:
+    async def add_if_absent(self, print_set: PrintSetRecord) -> bool:
+        query = (
+            insert(PrintSet)
+            .values(
+                id=print_set.id, team_number=print_set.team_number, format=print_set.format.value
+            )
+            .on_conflict_do_nothing(index_elements=[PrintSet.id])
+            .returning(PrintSet.id)
+        )
+        if await self.db.scalar(query) is None:
+            return False
         sheets = [
             PrintSheet(
                 id=sheet.id,
@@ -28,14 +39,8 @@ class PrintRepository:
             )
             for position, sheet in enumerate(print_set.sheets, 1)
         ]
-        self.db.add(
-            PrintSet(
-                id=print_set.id,
-                team_number=print_set.team_number,
-                format=print_set.format.value,
-                sheets=sheets,
-            )
-        )
+        self.db.add_all(sheets)
+        return True
 
     async def get(self, set_id: UUID) -> PrintSetRecord | None:
         stored = await self.db.get(PrintSet, set_id, options=(selectinload(PrintSet.sheets),))

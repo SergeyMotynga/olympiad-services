@@ -20,3 +20,7 @@ class PrintSetNotFound(Exception):
 
 class InvalidPrintSelection(Exception):
     """Выбор администратора не подходит для печати комплекта."""
+
+
+class PrintSetConflict(Exception):
+    """Идентификатор выпуска уже использован для другого состава."""

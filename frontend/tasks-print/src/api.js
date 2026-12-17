@@ -7,11 +7,12 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path, { method = 'GET', body, signal, pdf = false } = {}) {
+async function request(path, { method = 'GET', body, signal, pdf = false, issueId } = {}) {
   const headers = {
     Accept: pdf ? 'application/pdf' : 'application/json',
     'X-Olympiad-Cabinet': '1',
   }
+  if (issueId) headers['Idempotency-Key'] = issueId
   if (body !== undefined) headers['Content-Type'] = 'application/json'
 
   let response
@@ -64,7 +65,7 @@ export const api = {
     body,
   }),
   deleteTask: (id) => request('/tasks/' + id, { method: 'DELETE' }),
-  createPrintSet: (body) => request('/print-sets', { method: 'POST', body, pdf: true }),
+  createPrintSet: (body, issueId) => request('/print-sets', { method: 'POST', body, pdf: true, issueId }),
   printSet: (id, signal) => request('/print-sets/' + encodeURIComponent(id), { signal }),
   reprint: (id) => request('/print-sets/' + encodeURIComponent(id) + '/pdf', { pdf: true }),
 }

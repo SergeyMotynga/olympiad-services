@@ -1,10 +1,11 @@
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Header, Response
 
 from olympiad_tasks_print.api.deps import Printing, Token
 from olympiad_tasks_print.api.routes import ProtectedTaskRoute
-from olympiad_tasks_print.domain.operations import PRINT_SHEETS
+from olympiad_tasks_print.domain.operations import PRINT_SHEETS, registry
 from olympiad_tasks_print.dto.printing import PrintSelection
 from olympiad_tasks_print.schemas.printing import NumberedTask, PrintSetRequest, PrintSetResponse
 
@@ -16,9 +17,15 @@ class PDFResponse(Response):
 
 
 @router.post("", status_code=201, response_class=PDFResponse, name=PRINT_SHEETS)
-async def create_print_set(data: PrintSetRequest, token: Token, printing: Printing) -> PDFResponse:
+@registry.declare(PRINT_SHEETS, title="Печатать бланки")
+async def create_print_set(
+    data: PrintSetRequest,
+    token: Token,
+    printing: Printing,
+    idempotency_key: Annotated[UUID | None, Header()] = None,
+) -> PDFResponse:
     selection = PrintSelection(data.team_number, data.format, data.task_ids, data.bonus_counts)
-    set_id, pdf = await printing.create(token, selection)
+    set_id, pdf = await printing.create(token, selection, idempotency_key)
     return PDFResponse(
         pdf,
         status_code=201,

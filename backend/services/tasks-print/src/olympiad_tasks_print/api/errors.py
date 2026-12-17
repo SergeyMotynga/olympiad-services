@@ -5,6 +5,7 @@ from olympiad_tasks_print.exceptions.tasks import (
     AccessDenied,
     AccessUnavailable,
     InvalidPrintSelection,
+    PrintSetConflict,
     PrintSetNotFound,
     TaskDeleted,
     TaskNotFound,
@@ -16,6 +17,7 @@ def register_handlers(app: FastAPI) -> None:
     app.add_exception_handler(404, access_denied)
     app.add_exception_handler(AccessDenied, access_denied)
     app.add_exception_handler(TaskNotFound, access_denied)
+    app.add_exception_handler(PrintSetConflict, print_set_conflict)
     app.add_exception_handler(PrintSetNotFound, access_denied)
     app.add_exception_handler(AccessUnavailable, access_unavailable)
     app.add_exception_handler(TaskDeleted, task_deleted)
@@ -36,3 +38,7 @@ async def task_deleted(_request: Request, _error: Exception) -> JSONResponse:
 
 async def invalid_print_selection(_request: Request, error: Exception) -> JSONResponse:
     return JSONResponse({"detail": str(error)}, status_code=422)
+
+
+async def print_set_conflict(_request: Request, _error: Exception) -> JSONResponse:
+    return JSONResponse({"detail": "С этим ключом уже выдан другой комплект."}, status_code=409)

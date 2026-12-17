@@ -3,16 +3,16 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from olympiad_tasks_print.domain.formats import BonusCode, PrintFormat
+from olympiad_tasks_print.domain.formats import MAX_SHEETS, BonusCode, PrintFormat
 
 TeamNumber = Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]
-BonusCount = Annotated[int, Field(strict=True)]
+BonusCount = Annotated[int, Field(strict=True, ge=0, le=MAX_SHEETS)]
 
 
 class PrintSetRequest(BaseModel):
     team_number: TeamNumber
     format: PrintFormat
-    task_ids: list[UUID]
+    task_ids: list[UUID] = Field(max_length=MAX_SHEETS)
     bonus_counts: dict[BonusCode, BonusCount] = Field(default_factory=dict)
 
 

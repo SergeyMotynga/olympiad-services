@@ -1,5 +1,7 @@
 from enum import StrEnum
 
+MAX_SHEETS = 100
+
 
 class PrintFormat(StrEnum):
     STANDARD = "standard"

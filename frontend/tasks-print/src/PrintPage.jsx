@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, Download, FileText, Layers, ListChecks, Printer, X } from 'lucide-react'
 import { useSearchParams } from 'react-router'
 import { api, downloadPdf } from './api.js'
 import { matchingTasks, useCatalog } from './catalog-data.js'
 import { MathText, TaskSearch } from './fields.jsx'
 
+const maxSheets = 100
 const bonuses = [['add_2', '+2'], ['add_3', '+3'], ['add_4', '+4'], ['multiply_2', '×2'], ['multiply_3', '×3'], ['multiply_4', '×4']]
 const formats = {
   standard: ['Обычный комплект', 'Один бланк на задачу'],
@@ -113,6 +114,7 @@ export function PrintPage({ canList, onError }) {
   const [format, setFormat] = useState('standard')
   const [counts, setCounts] = useState({})
   const [request, setRequest] = useState({})
+  const pendingIssue = useRef(null)
   const bonusTotal = format === 'standard' ? Object.values(counts).reduce((sum, count) => sum + Number(count), 0) : 0
   const sheetCount = selected.length * (format === 'domino' ? 2 : 1) + bonusTotal
   const validTeam = /^\d+$/.test(team) && Number.isSafeInteger(Number(team)) && Number(team) > 0
@@ -120,20 +122,29 @@ export function PrintPage({ canList, onError }) {
   const currentIds = new Set(catalog.tasks.map(({ id }) => id))
   const hasMissingTasks = Boolean(!catalog.loading && !catalog.error && selected.some((id) => !currentIds.has(id)))
 
+  const canSubmit = validTeam && validCounts && sheetCount <= maxSheets && selected.length > 0 &&
+    !hasMissingTasks && !catalog.loading && !catalog.error && !request.busy
+
   async function submit(event) {
     event.preventDefault()
-    if (!validTeam || !validCounts || !selected.length || hasMissingTasks || request.busy) return
+    if (!canSubmit) return
     setRequest({ busy: true })
     try {
-      const { blob, setId: id } = await api.createPrintSet({
+      const body = {
         team_number: Number(team),
         format,
         task_ids: selected,
         ...(format === 'standard' && { bonus_counts: Object.fromEntries(
           Object.entries(counts).filter(([, value]) => Number(value) > 0).map(([code, value]) => [code, Number(value)]),
         ) }),
-      })
+      }
+      const signature = JSON.stringify(body)
+      if (pendingIssue.current?.signature !== signature) {
+        pendingIssue.current = { signature, id: crypto.randomUUID() }
+      }
+      const { blob, setId: id } = await api.createPrintSet(body, pendingIssue.current.id)
       downloadPdf(blob, team)
+      pendingIssue.current = null
       setRequest({})
       if (id) setParams({ set: id })
       else setRequest({ message: 'PDF скачан. Сервис не вернул адрес для повторной печати.' })
@@ -147,7 +158,7 @@ export function PrintPage({ canList, onError }) {
   if (setId) return <>
     <div className="page-heading">
       <div><h1>Комплект бланков</h1><p>При повторной печати QR-коды сохраняются.</p></div>
-      <button className="secondary" onClick={() => { setSelected([]); setParams({}) }}>Новый комплект</button>
+      <button className="secondary" onClick={() => { pendingIssue.current = null; setSelected([]); setParams({}) }}>Новый комплект</button>
     </div>
     <ReadySet key={setId} id={setId} onError={onError} />
   </>
@@ -181,10 +192,11 @@ export function PrintPage({ canList, onError }) {
         <div className="summary" aria-live="polite">
           <span>Бланков в комплекте</span><strong>{validCounts ? sheetCount : '—'}</strong>
         </div>
+        {validCounts && sheetCount > maxSheets && <p className="error" role="alert">В комплекте может быть не более {maxSheets} бланков. Уменьшите число задач или бонусов.</p>}
         {hasMissingTasks && <p className="error" role="alert">Уберите из комплекта задачи, которых больше нет в каталоге.</p>}
         {request.error && <p className="error" role="alert">{request.error.message}</p>}
         {request.message && <p role="status">{request.message}</p>}
-        <button className="primary" disabled={!validTeam || !validCounts || !selected.length || hasMissingTasks || catalog.loading || Boolean(catalog.error) || request.busy}>
+        <button className="primary" disabled={!canSubmit}>
           <Printer size={18} />{request.busy ? 'Готовим PDF…' : 'Сформировать PDF'}
         </button>
       </section>

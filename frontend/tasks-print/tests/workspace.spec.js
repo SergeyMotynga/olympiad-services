@@ -23,7 +23,7 @@ async function stubApi(page, options = {}) {
     const path = new URL(request.url()).pathname.replace('/tasks-print/api', '')
     const method = request.method()
     const body = request.postDataJSON()
-    requests.push({ path, method, body })
+    requests.push({ path, method, body, key: request.headers()['idempotency-key'] })
     if (path === '/auth/login') {
       signed = true
       return route.fulfill({ json: { access_token: 'fixture' } })
@@ -52,6 +52,10 @@ async function stubApi(page, options = {}) {
       return route.fulfill({ status: 204 })
     }
     if (path === '/print-sets' && method === 'POST') {
+      if (!issued && options.loseResponse) {
+        issued = body
+        return route.abort('connectionreset')
+      }
       issued = body
       if (printStatus !== 201) return route.fulfill({ status: printStatus, json: { detail: 'Нет доступа' } })
       return route.fulfill({
@@ -203,4 +207,28 @@ test('прокси передаёт HttpOnly-сессию как Bearer для A
   } finally {
     await new Promise((resolve) => service.close(resolve))
   }
+})
+
+test('повтор после обрыва сохраняет ключ, новый комплект получает другой', async ({ page }) => {
+  const requests = await stubApi(page, { loseResponse: true })
+  await page.goto('print')
+  const submit = page.getByRole('button', { name: 'Сформировать PDF' })
+  await page.getByRole('checkbox').first().check()
+  await page.getByLabel('Номер команды').fill('7')
+  await page.getByLabel('Количество бланков +2').fill('100')
+  await expect(page.getByRole('alert')).toContainText('100')
+  await expect(submit).toBeDisabled()
+  await page.getByLabel('Количество бланков +2').fill('99')
+  await submit.click()
+  await expect(page.getByRole('alert')).toContainText('Повторите попытку')
+  await submit.click()
+  await page.getByRole('button', { name: 'Новый комплект' }).click()
+  await page.getByRole('checkbox').first().check()
+  await submit.click()
+  await expect(page.getByRole('heading', { name: 'Комплект бланков' })).toBeVisible()
+  const keys = requests.filter(({ path }) => path === '/print-sets').map(({ key }) => key)
+  expect(keys).toHaveLength(3)
+  expect(keys[0]).toMatch(/^[a-f0-9-]{36}$/)
+  expect(keys[1]).toBe(keys[0])
+  expect(keys[2]).not.toBe(keys[0])
 })

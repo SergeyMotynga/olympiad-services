@@ -1,13 +1,15 @@
 from asyncio import to_thread
+from collections import Counter
 from collections.abc import Callable
 from json import dumps
 from uuid import UUID, uuid4
 
-from olympiad_tasks_print.domain.formats import BonusCode, PrintFormat
+from olympiad_tasks_print.domain.formats import MAX_SHEETS, BonusCode, PrintFormat
 from olympiad_tasks_print.domain.operations import PRINT_SHEETS
 from olympiad_tasks_print.dto.printing import PrintSelection, PrintSetRecord, PrintSheetRecord
 from olympiad_tasks_print.exceptions.tasks import (
     InvalidPrintSelection,
+    PrintSetConflict,
     PrintSetNotFound,
     TaskDeleted,
     TaskNotFound,
@@ -40,7 +42,9 @@ class PrintService:
         self.tasks = tasks
         self.print_sets = print_sets
 
-    async def create(self, token: str, selection: PrintSelection) -> tuple[UUID, bytes]:
+    async def create(
+        self, token: str, selection: PrintSelection, issue_id: UUID | None = None
+    ) -> tuple[UUID, bytes]:
         await self.authorization.require(token, PRINT_SHEETS)
         if not selection.task_ids:
             raise InvalidPrintSelection("Выбери хотя бы одну задачу.")
@@ -48,19 +52,43 @@ class PrintService:
             raise InvalidPrintSelection("Количество бонусных бланков должно быть неотрицательным.")
         if selection.format == PrintFormat.DOMINO and any(selection.bonus_counts.values()):
             raise InvalidPrintSelection("Бонусные бланки доступны для обычного комплекта.")
+        count = len(selection.task_ids) * len(selection.format.attempts)
+        if count + sum(selection.bonus_counts.values()) > MAX_SHEETS:
+            raise InvalidPrintSelection(f"В комплекте может быть не более {MAX_SHEETS} бланков.")
         if len(set(selection.task_ids)) != len(selection.task_ids):
             raise InvalidPrintSelection("Добавь каждую задачу в комплект один раз.")
 
         async with self.transaction():
-            await self._check_tasks(selection.task_ids, lock=False)
-        print_set, pdf = await to_thread(self._build_pdf, selection)
+            existing = await self.print_sets.get(issue_id) if issue_id is not None else None
+            if existing is None:
+                await self._check_tasks(selection.task_ids, lock=False)
+        if existing is not None:
+            return await self._repeat(existing, selection)
+        print_set, pdf = await to_thread(self._build_pdf, selection, issue_id or uuid4())
         async with self.transaction():
-            # Задачу могли удалить, пока формировался PDF.
-            await self._check_tasks(selection.task_ids, lock=True)
-            self.print_sets.add(print_set)
+            created = await self.print_sets.add_if_absent(print_set)
+            if created:
+                # При удалении во время рендера откатываем только новый выпуск.
+                await self._check_tasks(selection.task_ids, lock=True)
+        if not created:
+            return await self._repeat(await self._stored_print_set(print_set.id), selection)
         if self.cache is not None:
             await self.cache.store(print_set.id, pdf)
         return print_set.id, pdf
+
+    async def _repeat(
+        self, existing: PrintSetRecord, selection: PrintSelection
+    ) -> tuple[UUID, bytes]:
+        task_ids = list(dict.fromkeys(s.task_id for s in existing.sheets if s.task_id is not None))
+        bonuses = Counter(s.bonus for s in existing.sheets if s.bonus is not None)
+        if (
+            existing.team_number != selection.team_number
+            or existing.format != selection.format
+            or task_ids != selection.task_ids
+            or bonuses != Counter(selection.bonus_counts)
+        ):
+            raise PrintSetConflict()
+        return existing.id, await self._pdf(existing.id, existing)
 
     async def _check_tasks(self, task_ids: list[UUID], *, lock: bool) -> None:
         selected = await self.tasks.deletion_states(task_ids, lock=lock)
@@ -69,13 +97,12 @@ class PrintService:
         if any(deleted_at is not None for _, deleted_at in selected):
             raise TaskDeleted()
 
-    def _build_pdf(self, selection: PrintSelection) -> tuple[PrintSetRecord, bytes]:
-        print_set = self._issue_print_set(selection)
+    def _build_pdf(self, selection: PrintSelection, set_id: UUID) -> tuple[PrintSetRecord, bytes]:
+        print_set = self._issue_print_set(selection, set_id)
         return print_set, self.render_pdf(print_set)
 
     @classmethod
-    def _issue_print_set(cls, selection: PrintSelection) -> PrintSetRecord:
-        set_id = uuid4()
+    def _issue_print_set(cls, selection: PrintSelection, set_id: UUID) -> PrintSetRecord:
         sheets = [
             cls._issue_sheet(
                 set_id, selection, task_id=task_id, task_number=number, attempt=attempt
@@ -103,11 +130,14 @@ class PrintService:
 
     async def reprint(self, token: str, set_id: UUID) -> bytes:
         await self.authorization.require(token, PRINT_SHEETS)
+        return await self._pdf(set_id)
+
+    async def _pdf(self, set_id: UUID, stored: PrintSetRecord | None = None) -> bytes:
         if self.cache is not None:
             cached = await self.cache.get(set_id)
             if cached is not None:
                 return cached
-        print_set = await self._stored_print_set(set_id)
+        print_set = stored or await self._stored_print_set(set_id)
         pdf = await to_thread(self.render_pdf, print_set)
         if self.cache is not None:
             await self.cache.store(set_id, pdf)

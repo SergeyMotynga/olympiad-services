@@ -1,7 +1,7 @@
 import json
-from asyncio import create_task, get_running_loop, wait_for
+from asyncio import create_task, gather, get_running_loop, wait_for
 from threading import Event
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pypdfium2 as pdfium  # type: ignore[import-untyped]
 import pytest
@@ -196,3 +196,109 @@ async def test_print_selection_rejects_bonus_for_domino_and_duplicates(client: A
         json={**request, "format": "standard", "bonus_counts": {"add_2": -1}},
     )
     assert negative.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_sheet_limit_counts_attempts_and_all_bonuses_before_render(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, pdf_documents: dict[UUID, bytes]
+) -> None:
+    rendered: list[int] = []
+
+    def render(record: PrintSetRecord) -> bytes:
+        rendered.append(len(record.sheets))
+        return b"%PDF"
+
+    monkeypatch.setattr("olympiad_tasks_print.wiring.render_print_set", render)
+    ids = await create_tasks(client, 51)
+    standard = {"team_number": 1, "format": "standard", "task_ids": ids[:1]}
+    domino = {"team_number": 1, "format": "domino"}
+    for selection in (
+        {**standard, "bonus_counts": {"add_2": 50, "multiply_3": 50}},
+        {**domino, "task_ids": ids},
+    ):
+        key = str(uuid4())
+        result = await client.post(
+            "/print-sets", headers={**ADMIN, "Idempotency-Key": key}, json=selection
+        )
+        assert result.status_code == 422
+        assert (await client.get(f"/print-sets/{key}", headers=ADMIN)).status_code == 404
+    assert not rendered and not pdf_documents
+    for selection in (
+        {**standard, "bonus_counts": {"add_2": 49, "multiply_3": 50}},
+        {**domino, "task_ids": ids[:50]},
+    ):
+        assert (await client.post("/print-sets", headers=ADMIN, json=selection)).status_code == 201
+    assert rendered == [100, 100]
+
+
+@pytest.mark.asyncio
+async def test_retry_after_lost_response_reuses_committed_qr(
+    client: AsyncClient, pdf_documents: dict[UUID, bytes]
+) -> None:
+    ids = await create_tasks(client, 2)
+    body = {"team_number": 2, "format": "standard", "task_ids": ids, "bonus_counts": {"add_2": 1}}
+    key = "a187d20d-4202-4c10-aeeb-65b9266ac249"
+    headers = {**ADMIN, "Idempotency-Key": key}
+    lost = await client.post("/print-sets", headers=headers, json=body)
+    assert lost.status_code == 201
+    pdf_documents.clear()
+    retry = await client.post("/print-sets", headers=headers, json=body)
+    assert retry.headers["location"] == lost.headers["location"]
+    assert decode_pdf(retry.content) == decode_pdf(lost.content)
+    changed = await client.post(
+        "/print-sets", headers=headers, json={**body, "task_ids": ids[::-1]}
+    )
+    assert changed.status_code == 409
+    new = await client.post(
+        "/print-sets",
+        headers={**ADMIN, "Idempotency-Key": "f04ec618-6ad2-4d55-8365-ee6ab1af291e"},
+        json=body,
+    )
+    assert new.headers["location"] != lost.headers["location"]
+    assert decode_pdf(new.content) != decode_pdf(lost.content)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_issue_requests_return_same_sheets(client: AsyncClient) -> None:
+    body = {"team_number": 12, "format": "domino", "task_ids": await create_tasks(client, 1)}
+    headers = {**ADMIN, "Idempotency-Key": "f99e47f3-20a0-4c22-9f2d-c45da18834fc"}
+    first, second = await gather(
+        client.post("/print-sets", headers=headers, json=body),
+        client.post("/print-sets", headers=headers, json=body),
+    )
+    assert first.status_code == second.status_code == 201
+    assert first.headers["location"] == second.headers["location"]
+    assert decode_pdf(first.content) == decode_pdf(second.content)
+    stored = await client.get(first.headers["location"] + "/pdf", headers=ADMIN)
+    assert decode_pdf(stored.content) == decode_pdf(first.content)
+
+
+@pytest.mark.asyncio
+async def test_slow_retry_keeps_issued_set_after_task_deletion(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loop = get_running_loop()
+    started = loop.create_future()
+    resume = Event()
+
+    def hold_first_render(record: PrintSetRecord) -> bytes:
+        if not started.done():
+            loop.call_soon_threadsafe(started.set_result, None)
+            assert resume.wait(timeout=10)
+        return render_print_set(record)
+
+    monkeypatch.setattr("olympiad_tasks_print.wiring.render_print_set", hold_first_render)
+    [task_id] = await create_tasks(client, 1)
+    body = {"team_number": 1, "format": "standard", "task_ids": [task_id]}
+    headers = {**ADMIN, "Idempotency-Key": str(uuid4())}
+    pending = create_task(client.post("/print-sets", headers=headers, json=body))
+    try:
+        await wait_for(started, 5)
+        issued = await client.post("/print-sets", headers=headers, json=body)
+        assert issued.status_code == 201
+        assert (await client.delete(f"/tasks/{task_id}", headers=AUTHOR)).status_code == 204
+    finally:
+        resume.set()
+    retry = await wait_for(pending, 10)
+    assert retry.status_code == 201
+    assert retry.content == issued.content
