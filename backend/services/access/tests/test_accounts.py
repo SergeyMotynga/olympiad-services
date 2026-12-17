@@ -1,3 +1,5 @@
+from asyncio import gather
+
 import pytest
 from httpx import AsyncClient
 
@@ -143,3 +145,44 @@ async def test_create_rejects_unknown_or_string_role_id(
             "/accounts", json={**credentials, "role_id": role_id}, headers=admin_headers
         )
         assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_last_admin_cannot_be_demoted(
+    client: AsyncClient, admin_headers: dict[str, str], role_ids: dict[str, int]
+) -> None:
+    profile = (await client.get("/auth/me", headers=admin_headers)).json()
+    response = await client.patch(
+        f"/accounts/{profile['account_id']}/role",
+        json={"role_id": role_ids["author"]},
+        headers=admin_headers,
+    )
+    assert response.status_code == 409
+    assert (await client.get("/roles", headers=admin_headers)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_simultaneous_admin_demotions_leave_one_admin(
+    client: AsyncClient, admin_headers: dict[str, str], role_ids: dict[str, int]
+) -> None:
+    credentials = {"login": "second.admin", "password": "other-admin-pass"}
+    created = await client.post(
+        "/accounts", json={**credentials, "role_id": role_ids["admin"]}, headers=admin_headers
+    )
+    assert created.status_code == 201
+    token = (await client.post("/auth/login", json=credentials)).json()["access_token"]
+    sessions = [admin_headers, {"Authorization": f"Bearer {token}"}]
+
+    async def demote_self(headers: dict[str, str]) -> int:
+        profile = (await client.get("/auth/me", headers=headers)).json()
+        response = await client.patch(
+            f"/accounts/{profile['account_id']}/role",
+            json={"role_id": role_ids["author"]},
+            headers=headers,
+        )
+        return response.status_code
+
+    results = await gather(*(demote_self(headers) for headers in sessions))
+    assert sorted(results) == [200, 409]
+    access = [(await client.get("/roles", headers=headers)).status_code for headers in sessions]
+    assert sorted(access) == [200, 404]

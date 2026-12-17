@@ -9,6 +9,7 @@ from olympiad_access.dto.accounts import AccountRecord
 from olympiad_access.exceptions.access import (
     AccountNotFound,
     AdminAlreadyExists,
+    Conflict,
     DuplicateLogin,
     InvalidAccountData,
 )
@@ -63,11 +64,14 @@ class AccountService:
     async def change_role(self, token: str, account_id: UUID, role_id: int) -> AccountRecord:
         """Меняет роль аккаунта. Существующие сессии используют новое значение."""
         async with self.transaction():
+            admin_role = await self.roles.lock_role_id(ADMIN_ROLE)
             await self.auth.require_operation(token, CHANGE_ACCOUNT_ROLE)
             await self._ensure_role(role_id)
             account = await self.accounts.update_role(account_id, role_id)
             if account is None:
                 raise AccountNotFound("Аккаунт не найден.")
+            if not await self.accounts.role_is_assigned(admin_role):
+                raise Conflict("В системе должен остаться хотя бы один администратор.")
         return account
 
     async def _ensure_role(self, role_id: int) -> None:

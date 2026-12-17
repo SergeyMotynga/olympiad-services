@@ -84,3 +84,14 @@ uv run --locked --all-packages mypy .
 - `backend/postgres/init.sql` создаёт базы и роли при инициализации пустого тома. Дальнейшие изменения схемы каждого сервиса выполняет Alembic.
 
 В Compose один контейнер из образа `postgres:17-alpine`. Внутри него один сервер PostgreSQL обслуживает три отдельные базы: `access`, `tasks_print` и `submissions`. Каждый сервис получает `DATABASE_NAME`, `DATABASE_USER` и `DATABASE_PASSWORD` для подключения к своей базе.
+
+## Материалы для проверки сервиса доступа
+
+Предлагаемый формат сдачи при ограничении в 20 000 байт на файл кода или машинных данных — два архива из одного коммита. В первом остаются исходники, тесты, инструкции и документация. Вспомогательные инструменты дизайна доступны в репозитории. Второй архив содержит неизменённые версии зависимостей.
+
+```sh
+git archive -o ../access-source.zip HEAD -- . ':(exclude).agents/skills/design-system' ':(exclude).agents/skills/ui-ux-pro-max' ':(exclude)backend/uv.lock' ':(exclude)frontend/package-lock.json'
+git archive -o ../access-locks.zip HEAD -- backend/uv.lock frontend/package-lock.json
+```
+
+Для запуска распакуй оба архива в один каталог с сохранением путей. В обычном клоне уже есть оба lock-файла.

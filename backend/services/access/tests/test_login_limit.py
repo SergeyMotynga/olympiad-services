@@ -13,9 +13,7 @@ from olympiad_access.repositories.redis_state import RedisAccessState
 
 
 @pytest.mark.asyncio
-async def test_login_limit_uses_normalized_key_and_expires(
-    client: AsyncClient, empty_accounts: None
-) -> None:
+async def test_login_limit_uses_normalized_key(client: AsyncClient, empty_accounts: None) -> None:
     for login in ("missing.login", " MISSING.LOGIN ", "Missing.Login") * 2:
         result = await client.post("/auth/login", json={"login": login, "password": "bad-pass"})
         assert result.status_code == 401
@@ -24,20 +22,29 @@ async def test_login_limit_uses_normalized_key_and_expires(
     )
     assert result.status_code == 429
     assert 0 < int(result.headers["retry-after"]) <= 60
-    async with Redis.from_url(environ["ACCESS_REDIS_URL"]) as redis:
-        key = "access:login:attempts:" + hash_token("missing.login").hex()
-        assert 0 < await redis.ttl(key) <= 60
-        await redis.expire(key, 5)
-        retry_limited = await client.post(
-            "/auth/login", json={"login": "missing.login", "password": "bad-pass"}
-        )
-        assert retry_limited.status_code == 429
-        assert 0 < int(retry_limited.headers["retry-after"]) <= 5
-        await redis.expire(key, 0)
-    retry = await client.post(
-        "/auth/login", json={"login": "missing.login", "password": "bad-pass"}
-    )
-    assert retry.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_fixed_window_expires_even_with_recent_failures(
+    client: AsyncClient, empty_accounts: None
+) -> None:
+    payload = {"login": "window.login", "password": "bad-pass"}
+    key = "access:login:attempts:" + hash_token(payload["login"]).hex()
+    with patch("olympiad_access.services.auth.verify_password", AsyncMock(return_value=False)):
+        async with Redis.from_url(environ["ACCESS_REDIS_URL"]) as redis:
+            assert (await client.post("/auth/login", json=payload)).status_code == 401
+            assert await redis.expire(key, 5)
+            for _ in range(5):
+                assert (await client.post("/auth/login", json=payload)).status_code == 401
+            limited = await client.post("/auth/login", json=payload)
+            assert limited.status_code == 429
+            assert 1 <= int(limited.headers["retry-after"]) <= 5
+            assert await redis.expire(key, 0)
+            for _ in range(6):
+                assert (await client.post("/auth/login", json=payload)).status_code == 401
+            limited = await client.post("/auth/login", json=payload)
+            assert limited.status_code == 429
+            assert 5 < int(limited.headers["retry-after"]) <= 60
 
 
 @pytest.mark.asyncio

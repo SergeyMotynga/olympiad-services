@@ -17,7 +17,7 @@ class RoleRepository:
         self.db = db
 
     async def lock_role_id(self, code: str) -> int:
-        """Находит и блокирует роль на время создания первого администратора."""
+        """Находит и блокирует роль до конца транзакции создания или смены роли."""
         query = select(Role.id).where(Role.code == code).with_for_update()
         return (await self.db.execute(query)).scalar_one()
 
