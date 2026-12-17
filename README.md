@@ -10,7 +10,7 @@
 docker compose up --build --wait
 ```
 
-Compose поднимает три приложения и PostgreSQL. При первом запуске PostgreSQL создаёт для каждого приложения отдельную базу и роль. Перед запуском HTTP каждое приложение применяет свои миграции Alembic. Python и зависимости устанавливаются внутри Docker-образов.
+Compose поднимает три приложения, PostgreSQL и отдельные экземпляры Redis для доступа и печати. До слияния [PR № 9](https://github.com/SergeyMotynga/olympiad-services/pull/9) Docker собирает Access из коммита `c83c7d2` на GitHub. Для первой сборки нужен доступ к репозиторию. При первом запуске PostgreSQL создаёт для каждого приложения отдельную базу и роль. Перед запуском HTTP каждое приложение применяет свои миграции Alembic. Python и зависимости устанавливаются внутри Docker-образов.
 
 | Сервис | Проверка готовности | OpenAPI |
 |---|---|---|
@@ -22,11 +22,20 @@ Compose поднимает три приложения и PostgreSQL. При п�
 
 Команда `docker compose ps` показывает состояние контейнеров, а `docker compose down` останавливает их с сохранением данных. PostgreSQL доступен внутри сети Compose. Учётные данные в конфигурации используются для локального запуска.
 
+## Каталог и печать
+
+Создай первого администратора командой `docker compose exec access python -m olympiad_access.bootstrap --login demo.admin`. Введи пароль по приглашению. Для входа используй [интерфейс задач](frontend/tasks-print/README.md) или `POST /auth/login` на порту 8001. Для API на порту 8002 передай полученный токен в `Authorization: Bearer …`.
+
+При запуске сервис регистрирует операции по gRPC на `access:50051`. Общий токен регистрации `TASKS_REGISTRATION_TOKEN` предназначен для локального стенда. Администратор получает все операции. Права составителя `tasks:list`, `tasks:create` и `tasks:update` можно назначить через `PATCH /roles/{role_id}/permissions` в Swagger сервиса доступа.
+
+На **отдельном свежем стенде** вместо ручного создания администратора запусти `python scripts/check_tasks_access.py` из корня проекта. Скрипт создаёт тестовые аккаунты, проверяет каталог, выдачу PDF и отзыв доступа, затем временно приостанавливает контейнер Access. После его возобновления скрипт проверяет, что при отказах задачи и комплекты не появились. GitHub Actions выполняет эту проверку в задании «Запуск сервисов».
+
 ## Проверки бэкенда
 
 Если локально уже установлен `uv`, запусти из каталога `backend/`.
 
 ```sh
+uv run --locked --all-packages --group codegen python generate_contracts.py
 uv run --locked --all-packages pytest
 uv run --locked --all-packages ruff check .
 uv run --locked --all-packages ruff format --check .
