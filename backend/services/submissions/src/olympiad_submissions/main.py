@@ -5,12 +5,12 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime
 from os import environ, getenv
 
-import grpc
 import httpx
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import RequestResponseEndpoint
 
+from olympiad_contracts.channel import access_channel
 from olympiad_runtime.api import readiness_router
 from olympiad_runtime.app import lifespan
 from olympiad_submissions.api.access import Access
@@ -46,7 +46,7 @@ async def startup(app: FastAPI) -> AsyncIterator[None]:
 
         app.state.dependencies_ready = dependencies_ready
         if target:
-            channel = await stack.enter_async_context(grpc.aio.insecure_channel(target))
+            channel = await stack.enter_async_context(access_channel(target))
             checker = Access(channel)
             await checker.register(environ["SUBMISSIONS_REGISTRATION_TOKEN"])
             app.state.check = checker

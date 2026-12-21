@@ -39,19 +39,14 @@ def compose(*args, stdin=None):
 
 
 def main():
-    password = secrets.token_hex(24)
-    compose(
-        "exec",
-        "-T",
-        "access",
-        "python",
-        "-m",
-        "olympiad_access.bootstrap",
-        "--login",
-        "test.admin",
-        "--password-stdin",
-        stdin=password + "\n",
-    )
+    if "--existing-admin" in sys.argv:
+        password = os.environ["CABINET_TEST_PASSWORD"]
+    else:
+        password = secrets.token_hex(24)
+        compose(
+            "exec", "-T", "access", "python", "-m", "olympiad_access.bootstrap",
+            "--login", "test.admin", "--password-stdin", stdin=password + "\n",
+        )
 
     def login(name):
         return request(ACCESS + "/auth/login", body={"login": name, "password": password})[

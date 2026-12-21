@@ -11,10 +11,33 @@ x-backend: &backend
     retries: 10
 
 services:
+  frontend:
+    build: ./frontend
+    depends_on:
+      access:
+        condition: service_healthy
+        restart: true
+      tasks-print:
+        condition: service_healthy
+        restart: true
+      submissions:
+        condition: service_healthy
+        restart: true
+    ports:
+      - "127.0.0.1:5173:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
   postgres:
     image: postgres:17-alpine
     environment:
-      POSTGRES_PASSWORD: postgres_local
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-postgres_local}"
+      ACCESS_DB_PASSWORD: "${ACCESS_DB_PASSWORD:-access_local}"
+      TASKS_PRINT_DB_PASSWORD: "${TASKS_PRINT_DB_PASSWORD:-tasks_print_local}"
+      SUBMISSIONS_DB_PASSWORD: "${SUBMISSIONS_DB_PASSWORD:-submissions_local}"
     volumes:
       - pg_data:/var/lib/postgresql/data
       - ./backend/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
@@ -30,7 +53,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      PGPASSWORD: postgres_local
+      PGPASSWORD: "${POSTGRES_PASSWORD:-postgres_local}"
     volumes:
       - backups:/backups
       - ./scripts/backup.sh:/backup.sh:ro
@@ -59,6 +82,7 @@ services:
 
   access-cache:
     image: redis:7-alpine
+    networks: [auth-cache]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 2s
@@ -76,7 +100,6 @@ services:
         condition: service_healthy
     build:
       context: ./backend
-      target: access
       args:
         SERVICE: access
         APP_MODULE: olympiad_access.main:app
@@ -84,7 +107,10 @@ services:
       ACCESS_GRPC_ADDRESS: "0.0.0.0:50051"
       ACCESS_REDIS_URL: redis://access-cache:6379/0
       ACCESS_REGISTRATION_TOKENS: '{"tasks":"${TASKS_REGISTRATION_TOKEN:-local-tasks}","submissions":"${SUBMISSIONS_REGISTRATION_TOKEN:-local-submissions}"}'
-      DATABASE_URL: postgresql+asyncpg://access_app:access_local@postgres:5432/access
+      DATABASE_NAME: access
+      DATABASE_USER: access_app
+      DATABASE_PASSWORD: "${ACCESS_DB_PASSWORD:-access_local}"
+    networks: [default, auth-cache]
     ports:
       - "127.0.0.1:8001:8000"
 
@@ -111,7 +137,9 @@ services:
         SERVICE: tasks-print
         APP_MODULE: olympiad_tasks_print.main:app
     environment:
-      DATABASE_URL: postgresql+asyncpg://tasks_print_app:tasks_print_local@postgres:5432/tasks_print
+      DATABASE_NAME: tasks_print
+      DATABASE_USER: tasks_print_app
+      DATABASE_PASSWORD: "${TASKS_PRINT_DB_PASSWORD:-tasks_print_local}"
       ACCESS_GRPC_TARGET: access:50051
       TASKS_REGISTRATION_TOKEN: "${TASKS_REGISTRATION_TOKEN:-local-tasks}"
       TASKS_PRINT_REDIS_URL: redis://tasks-print-cache:6379/0
@@ -136,7 +164,9 @@ services:
       ACCESS_GRPC_TARGET: access:50051
       SUBMISSIONS_REGISTRATION_TOKEN: "${SUBMISSIONS_REGISTRATION_TOKEN:-local-submissions}"
       TASKS_PRINT_URL: http://tasks-print:8000
-      DATABASE_URL: postgresql+asyncpg://submissions_app:submissions_local@postgres:5432/submissions
+      DATABASE_NAME: submissions
+      DATABASE_USER: submissions_app
+      DATABASE_PASSWORD: "${SUBMISSIONS_DB_PASSWORD:-submissions_local}"
     ports:
       - "127.0.0.1:8003:8000"
 
@@ -145,5 +175,7 @@ volumes:
   pg_data:
 
 networks:
+  auth-cache:
+    internal: true
   tasks-cache:
     internal: true

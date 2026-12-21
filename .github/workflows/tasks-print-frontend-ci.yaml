@@ -6,7 +6,7 @@ on:
       - 'frontend/tasks-print/**'
       - '.github/workflows/tasks-print-frontend-ci.yaml'
   push:
-    branches: [develop]
+    branches: [develop, main, 'integration/**']
     paths:
       - 'frontend/tasks-print/**'
       - '.github/workflows/tasks-print-frontend-ci.yaml'

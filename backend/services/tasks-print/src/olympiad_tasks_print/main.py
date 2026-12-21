@@ -4,11 +4,11 @@ from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from os import environ, getenv
 
-import grpc
 from fastapi import FastAPI, Request, Response
 from redis.asyncio import Redis
 from starlette.middleware.base import RequestResponseEndpoint
 
+from olympiad_contracts.channel import access_channel
 from olympiad_runtime.api import readiness_router
 from olympiad_runtime.app import lifespan
 from olympiad_tasks_print.api.access_rpc import GrpcAccessChecker
@@ -37,7 +37,7 @@ def create_tasks_app(
                 target = getenv("ACCESS_GRPC_TARGET", "").strip()
                 if not target:
                     raise RuntimeError("Укажите ACCESS_GRPC_TARGET для подключения к Access.")
-                channel = await stack.enter_async_context(grpc.aio.insecure_channel(target))
+                channel = await stack.enter_async_context(access_channel(target))
                 checker = GrpcAccessChecker(channel)
                 await checker.register(environ["TASKS_REGISTRATION_TOKEN"])
                 app.state.access_checker = checker

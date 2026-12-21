@@ -12,22 +12,6 @@ WORKDIR /app
 EXPOSE 8000
 CMD ["sh", "-c", "alembic upgrade head && exec uvicorn \"$APP_MODULE\" --host 0.0.0.0 --port 8000"]
 
-# До слияния PR № 9 берём сервер Access из зафиксированной ревизии.
-FROM scratch AS access-source
-ADD https://github.com/SergeyMotynga/olympiad-services.git#c4c2b84923d7f0c9c7b767c58ce8ce4cf9f0b733 /repo
-
-FROM runtime AS access
-COPY --from=access-source /repo/backend/ ./
-COPY runtime/src/olympiad_runtime/api/ ./runtime/src/olympiad_runtime/api/
-ARG SERVICE
-ARG APP_MODULE
-RUN uv sync --locked --no-dev --only-group codegen \
-    && python generate_contracts.py \
-    && uv sync --locked --no-dev --package olympiad-access
-
-WORKDIR /app/services/${SERVICE}
-ENV APP_MODULE=${APP_MODULE}
-
 FROM runtime AS service
 COPY pyproject.toml uv.lock .python-version ./
 COPY runtime ./runtime
@@ -36,13 +20,11 @@ COPY generate_contracts.py .
 COPY services ./services
 COPY migrations ./migrations
 
+RUN uv sync --locked --no-dev --only-group codegen && python generate_contracts.py
+
 ARG SERVICE
-RUN if [ "$SERVICE" = "submissions" ]; then \
-        uv sync --locked --no-dev --only-group codegen && python generate_contracts.py; \
-    elif [ "$SERVICE" = "tasks-print" ]; then \
-        uv sync --locked --no-dev --only-group codegen \
-        && python generate_contracts.py \
-        && apt-get update \
+RUN if [ "$SERVICE" = "tasks-print" ]; then \
+        apt-get update \
         && apt-get install -y --no-install-recommends fonts-dejavu-core \
         && rm -rf /var/lib/apt/lists/*; \
     fi

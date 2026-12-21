@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Intake } from './Intake.jsx'
-import { ScanLine, BookOpen, ChevronRight, LogOut, Printer, Sigma } from 'lucide-react'
+import { ScanLine, BookOpen, ChevronRight, LayoutGrid, LogOut, Printer, Sigma, Users } from 'lucide-react'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { api } from './api.js'
 import { Catalog } from './Catalog.jsx'
@@ -120,12 +120,13 @@ export function App() {
     <a className="skip" href="#main">К содержимому</a>
     <aside className="sidebar">
       <Brand />
-      {(canList || canPrint || canReceive) && <nav aria-label="Разделы кабинета">
-        <span className="nav-caption">Материалы игры</span>
+      <nav aria-label="Разделы кабинета">
+        <a href="/overview"><LayoutGrid size={18} />Обзор</a>
+        {operations.has('roles:list') && <a href="/accounts"><Users size={19} />Аккаунты</a>}
         {canList && <NavLink to="/catalog"><BookOpen size={19} />Каталог задач</NavLink>}
         {canPrint && <NavLink to="/print"><Printer size={19} />Печать бланков</NavLink>}
         {canReceive && <NavLink to="/intake"><ScanLine size={19} />Приём бланков</NavLink>}
-      </nav>}
+      </nav>
       <div className="profile">
         <span className="avatar" aria-hidden="true">{Array.from(session.account.login)[0]?.toUpperCase()}</span>
         <span className="profile-name">{session.account.login}</span>
