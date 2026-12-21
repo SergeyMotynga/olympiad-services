@@ -53,26 +53,48 @@ export async function scan(original) {
   }
 }
 
-export function originals(accountId, file) {
+function photoRecord(key, change) {
   return new Promise((resolve, reject) => {
     const open = indexedDB.open('olympiad-photos', 1)
     open.onupgradeneeded = () => open.result.createObjectStore('recent')
     open.onerror = () => reject(open.error)
     open.onsuccess = () => {
       const db = open.result
-      const tx = db.transaction('recent', 'readwrite')
+      const tx = db.transaction('recent', change ? 'readwrite' : 'readonly')
       const store = tx.objectStore('recent')
-      const read = store.get(accountId)
-      let recent
+      const read = store.get(key)
+      let value
       read.onsuccess = () => {
-        recent = read.result ?? []
-        if (file === null) recent = []
-        else if (file) recent = [file, ...recent.slice(0, 2)]
-        if (file !== undefined) store.put(recent, accountId)
+        try {
+          value = read.result
+          if (!change) return
+          value = change(value)
+          if (value == null) store.delete(key)
+          else store.put(value, key)
+        } catch (error) {
+          reject(error)
+          tx.abort()
+        }
       }
-      tx.oncomplete = () => resolve(recent)
+      tx.oncomplete = () => resolve(value)
       tx.onabort = () => reject(tx.error)
       db.close()
     }
+  })
+}
+
+export async function originals(accountId, file) {
+  if (file === undefined) return await photoRecord(accountId) ?? []
+  return photoRecord(accountId, (recent = []) => file ? [file, ...recent.slice(0, 2)] : [])
+}
+
+export function pendingSubmission(accountId, submission, key) {
+  const id = ['pending', accountId]
+  if (submission === undefined) return photoRecord(id)
+  return photoRecord(id, current => {
+    if (current && current.picked.key !== key) {
+      throw new Error('В другой вкладке есть незавершённая отправка. Обновите страницу.')
+    }
+    return submission
   })
 }

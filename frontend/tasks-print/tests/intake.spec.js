@@ -101,6 +101,67 @@ test('повреждённый код, три оригинала и провер
   expect(sent).toBe(1)
 })
 
+test('после обрыва ответа закрытие и перезагрузка сохраняют фото, ключ и бонус', async ({ page }) => {
+  const author = randomUUID()
+  let account = author
+  let active = true
+  const qr = JSON.stringify({ version: 1, set_id: randomUUID(), sheet_id: randomUUID(),
+    format: 'standard', team_number: 14, bonus: 'multiply_3' })
+  const image = await QRCode.toBuffer(qr, { scale: 6 })
+  const requests = []
+  await page.route('**/tasks-print/api/**', async route => {
+    const req = route.request()
+    const { pathname } = new URL(req.url())
+    if (pathname.endsWith('/auth/me')) return route.fulfill({ json: {
+      login: 'user', account_id: account, operations: ['submissions:list', 'submissions:create'],
+    } })
+    if (pathname.endsWith('/periods/current')) return route.fulfill({ json: {
+      active, deadline: new Date(Date.now() + (active ? 60000 : -60000)),
+    } })
+    if (req.method() !== 'POST') return route.fulfill({ json: [] })
+    const data = await new Response(req.postDataBuffer(), {
+      headers: { 'content-type': req.headers()['content-type'] },
+    }).formData()
+    requests.push({ key: req.headers()['idempotency-key'], qr: data.get('qr'),
+      number: data.get('task_number'), photo: Buffer.from(await data.get('photo').arrayBuffer()) })
+    if (requests.length === 1) return route.abort('connectionreset')
+    return route.fulfill({ json: { id: requests[0].key, team_number: 14, status: 'accepted' }, status: 201 })
+  })
+  await page.goto('./')
+  const accept = page.getByText('Принять ответ')
+  const retry = page.getByRole('button', { name: 'Повторить отправку' })
+  await accept.click()
+  await page.locator('input[type=file]').last().setInputFiles({
+    name: 'answer.png', mimeType: 'image/png', buffer: image,
+  })
+  const number = page.getByLabel('Номер задачи с бланка ×3')
+  await number.fill('3')
+  await page.getByText('Отправить бланк').click()
+  await expect(page.getByRole('alert')).toContainText('Повторите попытку')
+  await page.getByRole('button', { name: 'Закрыть' }).click()
+  await retry.click()
+  await expect(number).toHaveValue('3')
+  account = randomUUID()
+  await page.reload()
+  await expect(accept).toBeEnabled()
+  await expect(retry).toHaveCount(0)
+  account = author
+  active = false
+  await page.reload()
+  await retry.click()
+  await expect(number).toHaveValue('3')
+  await expect(page.getByAltText('Бланк ответа')).toBeVisible()
+  await page.getByText('Отправить бланк').click()
+  await expect(page.getByText('Команда 14 · Бланк принят')).toBeVisible()
+  expect(requests).toHaveLength(2)
+  expect(requests[0].key).toBeTruthy()
+  expect(requests[0]).toMatchObject({ qr, number: '3', photo: image })
+  expect(requests[1]).toEqual(requests[0])
+  await page.reload()
+  await expect(accept).toBeDisabled()
+  await expect(retry).toHaveCount(0)
+})
+
 test('администратор задаёт срок один раз', async ({ page }) => {
   let period = null
   await page.route('**/tasks-print/api/**', async route => {

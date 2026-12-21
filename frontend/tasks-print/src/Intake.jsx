@@ -3,6 +3,7 @@ import { Camera, Clock3, History, RefreshCw } from 'lucide-react'
 import { api } from './api.js'
 import { bonusLabel } from './ManualSheet.jsx'
 import { SubmissionDialog } from './SubmissionDialog.jsx'
+import { pendingSubmission } from './scan.js'
 import './intake.css'
 
 function date(value) {
@@ -91,10 +92,24 @@ export function Intake({ account, operations, onError }) {
   const [version, setVersion] = useState(0)
   const [stats, setStats] = useState(null)
   const [modal, setModal] = useState(null)
+  const [pending, setPending] = useState(null)
+  const [storageError, setStorageError] = useState('')
   const [result, setResult] = useState(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const refresh = () => setVersion(n => n + 1)
+
+  useEffect(() => {
+    let active = true
+    setPending(null)
+    setStorageError('')
+    pendingSubmission(account.account_id).then(value => {
+      if (active) setPending(value ?? false)
+    }).catch(() => {
+      if (active) setStorageError('Хранилище отправок недоступно. Разрешите хранение данных и обновите страницу.')
+    })
+    return () => { active = false }
+  }, [account.account_id])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -136,12 +151,13 @@ export function Intake({ account, operations, onError }) {
       <h1>Приём бланков</h1>
       <div className="sheet-actions">
       <button className="secondary" onClick={() => setModal({ editable: true, lookup: true })}>Проверить сдачу</button>
-      {operations.has('submissions:create') && <button className="primary" disabled={!period || !period.active}
+      {operations.has('submissions:create') && <button className="primary" disabled={pending === null || (!pending && !period?.active)}
         onClick={() => { setResult(null); setModal({ editable: true }) }}>
-        <Camera size={19} />Принять ответ
+        <Camera size={19} />{pending ? 'Повторить отправку' : 'Принять ответ'}
       </button>}
       </div>
     </div>
+    {storageError && <p role="alert" className="error">{storageError}</p>}
     {period !== undefined && <Period period={period} canOpen={operations.has('submissions:open')}
       onOpen={value => { setPeriod(value); refresh() }} onError={onError} />}
     {result && <p className={'decision notice-result ' + result.status} role="status">
@@ -173,6 +189,8 @@ export function Intake({ account, operations, onError }) {
         <tbody>{stats.map(row => <tr key={row.task_id}><td>{row.task_id}</td><td>{row.attempts}</td></tr>)}</tbody>
       </table> : <p>Принятых попыток пока нет.</p>)}
     </section>
-    {modal && <SubmissionDialog account={account} {...modal} onDone={finish} onError={onError} onClose={() => setModal(null)} />}
+    {modal && <SubmissionDialog account={account} {...modal}
+      pending={!modal.entry && !modal.lookup && pending} onPending={setPending}
+      onDone={finish} onError={onError} onClose={() => setModal(null)} />}
   </>
 }

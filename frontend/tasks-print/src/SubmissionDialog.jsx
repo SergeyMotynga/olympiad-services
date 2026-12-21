@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Camera, ImagePlus, X } from 'lucide-react'
 import { api } from './api.js'
-import { scan, originals } from './scan.js'
+import { scan, originals, pendingSubmission } from './scan.js'
 import { ManualSheet, bonusLabel } from './ManualSheet.jsx'
 
-export function SubmissionDialog({ entry, editable, account, lookup, onClose, onDone, onError }) {
+export function SubmissionDialog({ entry, editable, account, lookup, pending, onPending, onClose, onDone, onError }) {
   const [recent, setRecent] = useState([])
   const [warning, setWarning] = useState('')
   const [checked, setChecked] = useState('')
@@ -15,9 +15,9 @@ export function SubmissionDialog({ entry, editable, account, lookup, onClose, on
   const dialog = useRef(null)
   const camera = useRef(null)
   const upload = useRef(null)
-  const [picked, setPicked] = useState(null)
-  const [team, setTeam] = useState(entry?.team_number ?? '')
-  const [number, setNumber] = useState(entry?.task_number ?? '')
+  const [picked, setPicked] = useState(pending?.picked ?? null)
+  const [team, setTeam] = useState(pending?.picked?.sheet.team_number ?? entry?.team_number ?? '')
+  const [number, setNumber] = useState(pending?.number ?? entry?.task_number ?? '')
   const [preview, setPreview] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
@@ -95,6 +95,22 @@ export function SubmissionDialog({ entry, editable, account, lookup, onClose, on
     }
   }
 
+  async function clearPending() {
+    await pendingSubmission(account.account_id, null, picked.key)
+    onPending(false)
+  }
+
+  async function discard() {
+    setBusy('Удаляем локальную копию…')
+    try {
+      await clearPending()
+      onClose()
+    } catch (failure) {
+      setError(failure.message)
+      setBusy('')
+    }
+  }
+
   async function save(event) {
     event.preventDefault()
     if (lookup || invalid || busy || (!entry && !picked)) return
@@ -112,7 +128,12 @@ export function SubmissionDialog({ entry, editable, account, lookup, onClose, on
     setBusy('Сохраняем…')
     setError('')
     try {
-      onDone(entry ? await api.correct(entry.id, body) : await api.submit(body, picked.key))
+      if (entry) return onDone(await api.correct(entry.id, body))
+      const saved = await pendingSubmission(account.account_id, { picked, number }, picked.key)
+      onPending(saved)
+      const receipt = await api.submit(body, picked.key)
+      await clearPending()
+      onDone(receipt)
     } catch (failure) {
       setError(failure.message)
       onError(failure)
@@ -131,7 +152,9 @@ export function SubmissionDialog({ entry, editable, account, lookup, onClose, on
     </div>
     <form className="stack" onSubmit={save}>
       {preview && <img className="sheet-preview" src={preview} alt="Бланк ответа" />}
-      {editable && <fieldset className="stack" disabled={!!busy}>
+      {pending && <p role="status">Квитанция не получена. Повторите отправку с тем же фото или проверьте историю.</p>}
+      {editable && <fieldset className="stack" disabled={!!busy || !!pending}>
+        {!pending && <>
         <input ref={camera} hidden type="file" accept="image/jpeg,image/png" capture="environment" onChange={choose} />
         <input ref={upload} hidden type="file" accept="image/jpeg,image/png" onChange={choose} />
         <div className="sheet-actions">
@@ -158,6 +181,7 @@ export function SubmissionDialog({ entry, editable, account, lookup, onClose, on
             <button type="button" className="secondary" onClick={() => originals(account.account_id, null).then(setRecent).catch(() => setWarning('Не удалось очистить хранилище.'))}>Удалить оригиналы</button>
           </div>
         </details>}
+        </>}
         {sheet && !invalid && <>
           {entry ? <label>Номер команды<input type="number" min="1" value={team} required onChange={event => setTeam(event.target.value)} /></label>
             : <strong>Команда {team}</strong>}
@@ -174,6 +198,7 @@ export function SubmissionDialog({ entry, editable, account, lookup, onClose, on
       {warning && <p role="status">{warning}</p>}
       {checked && <p role="status" className="summary">{checked}</p>}
       {editable && !lookup && <button className="primary" disabled={!!busy || invalid || (!picked && !entry)}>{entry ? 'Сохранить исправление' : 'Отправить бланк'}</button>}
+      {pending && <button className="secondary" type="button" disabled={!!busy} onClick={discard}>Удалить незавершённую отправку с устройства</button>}
     </form>
   </dialog>
 }
