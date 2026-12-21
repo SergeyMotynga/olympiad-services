@@ -13,7 +13,8 @@ readiness_router = APIRouter()
 async def readiness(request: Request) -> JSONResponse:
     """Проверяет, что приложение может выполнить запрос к своей базе."""
     database: AsyncEngine = request.app.state.database
-    if not await is_database_ready(database):
+    check = getattr(request.app.state, "dependencies_ready", None)
+    if not await is_database_ready(database) or (check and not await check()):
         return JSONResponse({"status": "not_ready"}, status_code=503)
     return JSONResponse({"status": "ready"})
 

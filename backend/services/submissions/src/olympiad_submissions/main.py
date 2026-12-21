@@ -1,3 +1,4 @@
+from asyncio import timeout
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime
@@ -28,7 +29,20 @@ async def startup(app: FastAPI) -> AsyncIterator[None]:
             )
         )
         app.state.resolve = Printing(client)
-        if target := getenv("ACCESS_GRPC_TARGET"):
+        target = getenv("ACCESS_GRPC_TARGET")
+
+        async def dependencies_ready() -> bool:
+            if not target or not app.state.check:
+                return False
+            try:
+                async with timeout(1.5):
+                    await app.state.check("", "submissions:list")
+                    return (await client.get("/ready")).status_code == 200
+            except (TimeoutError, httpx.HTTPError, Unavailable):
+                return False
+
+        app.state.dependencies_ready = dependencies_ready
+        if target:
             channel = await stack.enter_async_context(grpc.aio.insecure_channel(target))
             checker = Access(channel)
             await checker.register(environ["SUBMISSIONS_REGISTRATION_TOKEN"])

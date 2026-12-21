@@ -282,3 +282,8 @@ async def test_attempts_count_only_accepted(client: AsyncClient) -> None:
     await send(client, code())
     result = await client.get("/submissions/stats", headers=REP)
     assert result.json() == [{"task_id": str(TASK), "attempts": 2}]
+
+
+async def test_unconfigured_dependencies_not_ready(client: AsyncClient) -> None:
+    assert (await client.get("/live")).status_code == 200
+    assert (await client.get("/ready")).status_code == 503
