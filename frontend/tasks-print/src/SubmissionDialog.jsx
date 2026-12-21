@@ -4,7 +4,7 @@ import { api } from './api.js'
 import { scan, originals, pendingSubmission } from './scan.js'
 import { ManualSheet, bonusLabel } from './ManualSheet.jsx'
 
-export function SubmissionDialog({ entry, editable, account, lookup, pending, onPending, onClose, onDone, onError }) {
+export function SubmissionDialog({ entry, editable, account, lookup, pending, onPending, onStorageError, onClose, onDone, onError }) {
   const [recent, setRecent] = useState([])
   const [warning, setWarning] = useState('')
   const [checked, setChecked] = useState('')
@@ -97,7 +97,8 @@ export function SubmissionDialog({ entry, editable, account, lookup, pending, on
 
   async function clearPending() {
     await pendingSubmission(account.account_id, null, picked.key)
-    onPending(false)
+    onPending(null)
+    onStorageError('')
   }
 
   async function discard() {
@@ -132,7 +133,11 @@ export function SubmissionDialog({ entry, editable, account, lookup, pending, on
       const saved = await pendingSubmission(account.account_id, { picked, number }, picked.key)
       onPending(saved)
       const receipt = await api.submit(body, picked.key)
-      await clearPending()
+      try {
+        await clearPending()
+      } catch {
+        onStorageError('Квитанция получена. Не удалось удалить локальную копию. Проверьте историю и обновите страницу.')
+      }
       onDone(receipt)
     } catch (failure) {
       setError(failure.message)

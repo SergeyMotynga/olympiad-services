@@ -93,6 +93,7 @@ export function Intake({ account, operations, onError }) {
   const [stats, setStats] = useState(null)
   const [modal, setModal] = useState(null)
   const [pending, setPending] = useState(null)
+  const [storageReady, setStorageReady] = useState(false)
   const [storageError, setStorageError] = useState('')
   const [result, setResult] = useState(null)
   const [error, setError] = useState('')
@@ -101,10 +102,14 @@ export function Intake({ account, operations, onError }) {
 
   useEffect(() => {
     let active = true
+    setStorageReady(false)
     setPending(null)
     setStorageError('')
     pendingSubmission(account.account_id).then(value => {
-      if (active) setPending(value ?? false)
+      if (active) {
+        setPending(value ?? null)
+        setStorageReady(true)
+      }
     }).catch(() => {
       if (active) setStorageError('Хранилище отправок недоступно. Разрешите хранение данных и обновите страницу.')
     })
@@ -151,7 +156,7 @@ export function Intake({ account, operations, onError }) {
       <h1>Приём бланков</h1>
       <div className="sheet-actions">
       <button className="secondary" onClick={() => setModal({ editable: true, lookup: true })}>Проверить сдачу</button>
-      {operations.has('submissions:create') && <button className="primary" disabled={pending === null || (!pending && !period?.active)}
+      {operations.has('submissions:create') && <button className="primary" disabled={!storageReady || (!pending && !period?.active)}
         onClick={() => { setResult(null); setModal({ editable: true }) }}>
         <Camera size={19} />{pending ? 'Повторить отправку' : 'Принять ответ'}
       </button>}
@@ -191,6 +196,6 @@ export function Intake({ account, operations, onError }) {
     </section>
     {modal && <SubmissionDialog account={account} {...modal}
       pending={!modal.entry && !modal.lookup && pending} onPending={setPending}
-      onDone={finish} onError={onError} onClose={() => setModal(null)} />}
+      onStorageError={setStorageError} onDone={finish} onError={onError} onClose={() => setModal(null)} />}
   </>
 }
