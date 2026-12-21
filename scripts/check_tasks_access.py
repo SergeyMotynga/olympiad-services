@@ -4,6 +4,7 @@ import json
 import os
 import secrets
 import subprocess
+import sys
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from uuid import uuid4
@@ -130,6 +131,10 @@ def main():
     for missing in (denied, unavailable):
         request(issue + "/" + missing, admin, status=404)
     print("Access + Tasks: OK")
+    if "--with-submissions" in sys.argv:
+        from check_submissions import check_submissions
+
+        check_submissions(admin, representative, roles, task, request, compose)
 
 
 if __name__ == "__main__":

@@ -305,6 +305,53 @@ async def test_slow_retry_keeps_issued_set_after_task_deletion(
 
 
 @pytest.mark.asyncio
+async def test_resolve_issued_qr_without_print_permission(client: AsyncClient) -> None:
+    [task] = await create_tasks(client, 1)
+    issued = await client.post(
+        "/print-sets",
+        headers=ADMIN,
+        json={
+            "team_number": 12,
+            "format": "standard",
+            "task_ids": [task],
+            "bonus_counts": {"add_2": 1},
+        },
+    )
+    path = issued.headers["location"]
+    [codes] = decode_pdf(issued.content)
+    representative = {"Authorization": "Bearer representative"}
+    assert (await client.get(path, headers=representative)).status_code == 404
+    for code in codes:
+        url = path + "/resolve"
+        result = await client.post(url, headers=representative, json={"qr": code})
+        assert result.status_code == 200
+        assert result.json() == {"tasks": [{"number": 1, "task_id": task}]}
+        assert (await client.post(url, headers=AUTHOR, json={"qr": code})).status_code == 404
+        changed = code.replace('"team_number":12', '"team_number":13')
+        assert (
+            await client.post(url, headers=representative, json={"qr": changed})
+        ).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_manual_choices_only_include_requested_team(client: AsyncClient) -> None:
+    tasks = await create_tasks(client, 1)
+    for team in (12, 13):
+        issued = await client.post(
+            "/print-sets",
+            headers=ADMIN,
+            json={"team_number": team, "task_ids": tasks, "format": "domino"},
+        )
+    url = "/print-sets/teams/13/sheets"
+    assert (await client.get(url, headers=AUTHOR)).status_code == 404
+    response = await client.get(url, headers={"Authorization": "Bearer representative"})
+    assert response.status_code == 200
+    [page] = decode_pdf(issued.content)
+    assert sorted(x["qr"] for x in response.json()) == sorted(page)
+    assert [x["task_number"] for x in response.json()] == [1, 1]
+
+
+@pytest.mark.asyncio
 async def test_saved_document_survives_cache_eviction(
     client: AsyncClient, pdf_documents: dict[UUID, bytes], monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -24,6 +24,39 @@ services:
       timeout: 3s
       retries: 20
 
+  before-migrations: &snapshot
+    image: postgres:17-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: postgres_local
+    volumes:
+      - backups:/backups
+      - ./scripts/backup.sh:/backup.sh:ro
+    entrypoint: ["/bin/sh", "/backup.sh"]
+    command: ["protected"]
+
+  scheduled-backup:
+    <<: *snapshot
+    command: ["schedule"]
+    restart: on-failure
+    depends_on:
+      access:
+        condition: service_healthy
+      tasks-print:
+        condition: service_healthy
+      submissions:
+        condition: service_healthy
+
+  monitor:
+    image: python:3.12-slim
+    command: ["python", "-B", "/monitor.py"]
+    volumes:
+      - ./scripts/monitor.py:/monitor.py:ro
+    ports:
+      - "127.0.0.1:8010:8010"
+
   access-cache:
     image: redis:7-alpine
     healthcheck:
@@ -35,6 +68,8 @@ services:
   access:
     <<: *backend
     depends_on:
+      before-migrations:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       access-cache:
@@ -48,7 +83,7 @@ services:
     environment:
       ACCESS_GRPC_ADDRESS: "0.0.0.0:50051"
       ACCESS_REDIS_URL: redis://access-cache:6379/0
-      ACCESS_REGISTRATION_TOKENS: '{"tasks":"${TASKS_REGISTRATION_TOKEN:-local-tasks}"}'
+      ACCESS_REGISTRATION_TOKENS: '{"tasks":"${TASKS_REGISTRATION_TOKEN:-local-tasks}","submissions":"${SUBMISSIONS_REGISTRATION_TOKEN:-local-submissions}"}'
       DATABASE_URL: postgresql+asyncpg://access_app:access_local@postgres:5432/access
     ports:
       - "127.0.0.1:8001:8000"
@@ -61,6 +96,8 @@ services:
   tasks-print:
     <<: *backend
     depends_on:
+      before-migrations:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       access:
@@ -83,17 +120,28 @@ services:
 
   submissions:
     <<: *backend
+    depends_on:
+      before-migrations:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      access:
+        condition: service_healthy
     build:
       context: ./backend
       args:
         SERVICE: submissions
         APP_MODULE: olympiad_submissions.main:app
     environment:
+      ACCESS_GRPC_TARGET: access:50051
+      SUBMISSIONS_REGISTRATION_TOKEN: "${SUBMISSIONS_REGISTRATION_TOKEN:-local-submissions}"
+      TASKS_PRINT_URL: http://tasks-print:8000
       DATABASE_URL: postgresql+asyncpg://submissions_app:submissions_local@postgres:5432/submissions
     ports:
       - "127.0.0.1:8003:8000"
 
 volumes:
+  backups:
   pg_data:
 
 networks:

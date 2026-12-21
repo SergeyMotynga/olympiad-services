@@ -18,6 +18,7 @@ ADD https://github.com/SergeyMotynga/olympiad-services.git#c4c2b84923d7f0c9c7b76
 
 FROM runtime AS access
 COPY --from=access-source /repo/backend/ ./
+COPY runtime/src/olympiad_runtime/api/ ./runtime/src/olympiad_runtime/api/
 ARG SERVICE
 ARG APP_MODULE
 RUN uv sync --locked --no-dev --only-group codegen \
@@ -36,7 +37,9 @@ COPY services ./services
 COPY migrations ./migrations
 
 ARG SERVICE
-RUN if [ "$SERVICE" = "tasks-print" ]; then \
+RUN if [ "$SERVICE" = "submissions" ]; then \
+        uv sync --locked --no-dev --only-group codegen && python generate_contracts.py; \
+    elif [ "$SERVICE" = "tasks-print" ]; then \
         uv sync --locked --no-dev --only-group codegen \
         && python generate_contracts.py \
         && apt-get update \

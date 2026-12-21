@@ -26,3 +26,16 @@ class PrintSetResponse(BaseModel):
     team_number: int
     format: PrintFormat
     tasks: list[NumberedTask]
+
+
+class ResolveRequest(BaseModel):
+    qr: str = Field(min_length=1, max_length=1024)
+
+
+class SheetTasks(BaseModel):
+    tasks: list[NumberedTask]
+
+
+class ManualChoice(BaseModel):
+    qr: str
+    task_number: int | None

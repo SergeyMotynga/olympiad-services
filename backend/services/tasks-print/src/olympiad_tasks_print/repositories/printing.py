@@ -66,3 +66,16 @@ class PrintRepository:
             for sheet in stored.sheets
         )
         return PrintSetRecord(stored.id, stored.team_number, PrintFormat(stored.format), sheets)
+
+    async def choices(self, team: int, offset: int) -> list[tuple[str, int | None]]:
+        from sqlalchemy import select
+
+        query = (
+            select(PrintSheet.qr_data, PrintSheet.task_number)
+            .join(PrintSet)
+            .where(PrintSet.team_number == team)
+            .order_by(PrintSet.id, PrintSheet.position)
+            .offset(offset)
+            .limit(100)
+        )
+        return [(qr, number) for qr, number in await self.db.execute(query)]

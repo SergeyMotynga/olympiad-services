@@ -1,0 +1,38 @@
+.intake-flex, .sheet-actions, .period-form, .intake-filters {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+}
+.intake-flex { justify-content: space-between; margin-bottom: 16px; }
+.intake-flex h2 { margin: 0; }
+.period, .intake-filters, .sheet-row { padding: 18px 22px; }
+.period-form, .intake-filters { align-items: end; }
+.period-form label, .intake-filters label { min-width: 0; flex: 1 1 100px; }
+.period-form { max-width: 100%; }
+.period-form label { flex-basis: 240px; }
+.intake-filters label:last-of-type { flex: 2 1 150px; }
+.intake-filters select {
+  display: block; width: 100%; margin-top: 5px; border-radius: var(--radius); min-height: 44px;
+  padding: 8px; border: 1px solid var(--slate-300); color: var(--text); background: var(--surface);
+  font: inherit; font-weight: 400;
+}
+.sheet-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, .55fr) auto;
+  align-items: center; gap: 16px; overflow-wrap: anywhere; border-top: 1px solid var(--line);
+}
+.sheet-preview { width: 100%; max-height: 40dvh; object-fit: contain; background: var(--canvas); border-radius: var(--radius); }
+.sheet-actions button { flex: auto; }
+.decision { display: inline-block; font-size: .86rem; font-weight: 650; padding: 4px 10px; border-radius: var(--radius); }
+.accepted { color: #116349; background: #e4f6ed; }
+.rejected { color: var(--rose-800); background: var(--rose-100); }
+.notice-result { padding: 12px 16px; margin-bottom: 16px; }
+dialog input[hidden] { display: none; }
+@media (max-width: 950px) {
+  .sheet-row { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .period, .sheet-row, .intake-filters { padding: 14px; }
+  .period-form button { flex: auto; }
+}
+dialog select { max-width: 100%; display: block; padding: 10px 6px; border: 1px solid var(--slate-300); border-radius: var(--radius); min-height: 44px; font: inherit; }
+dialog summary { cursor: pointer; padding: 10px 0; color: var(--accent); }
+dialog .stack { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.attempts { margin-top: 16px; }
+.attempts table { width: 100%; text-align: left; font-size: .88rem; overflow-wrap: anywhere; }
+.attempts td { border-top: 1px solid var(--line); padding-block: 6px; }

@@ -2,7 +2,7 @@ name: Backend CI
 
 on:
   pull_request:
-    branches: [develop]
+    branches: [develop, feature/11-tasks-print-specification]
 
 permissions:
   contents: read
@@ -38,6 +38,19 @@ jobs:
           --health-interval 2s
           --health-timeout 3s
           --health-retries 20
+      submissions-postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: submissions_test
+          POSTGRES_USER: submissions_test_app
+          POSTGRES_PASSWORD: submissions_test
+        ports:
+          - 55434:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U submissions_test_app -d submissions_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,6 +70,7 @@ jobs:
           fi
       - name: Проверить поведение
         env:
+          SUBMISSIONS_TEST_DATABASE_URL: postgresql+asyncpg://submissions_test_app:submissions_test@127.0.0.1:55434/submissions_test
           TASKS_PRINT_TEST_DATABASE_URL: postgresql+asyncpg://tasks_print_test_app:tasks_print_test@127.0.0.1:55433/tasks_print_test
           TASKS_PRINT_TEST_REDIS_URL: redis://127.0.0.1:56380/0
         run: uv run --locked --all-packages pytest
@@ -75,10 +89,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Проверить статистические сигналы
+        run: python3 -m unittest discover -s scripts
       - name: Собрать и запустить сервисы
         run: docker compose up --build --wait --wait-timeout 120
-      - name: Проверить каталог и печать с реальным Access
-        run: python3 scripts/check_tasks_access.py
+      - name: Установить uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.12.7"
+          working-directory: backend
+      - name: Проверить три сервиса с реальным Access
+        run: uv run --project backend --locked --all-packages python scripts/check_tasks_access.py --with-submissions
       - name: Вывести логи при сбое
         if: failure()
         run: docker compose logs --no-color
