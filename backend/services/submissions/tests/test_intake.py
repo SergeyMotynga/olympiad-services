@@ -187,6 +187,44 @@ async def test_concurrent_retry_and_duplicate(client: AsyncClient) -> None:
     assert len((await client.get("/submissions", headers=REP)).json()) == 2
 
 
+@pytest.mark.parametrize("changed", [False, True])
+async def test_key_across_periods(client: AsyncClient, changed: bool) -> None:
+    import asyncio
+
+    await open_period(client)
+    qr, key = code(), uuid4()
+    first_upload = asyncio.Event()
+
+    async def resolve_after_upload(token: str, set_id: UUID, qr: str) -> dict[int, UUID]:
+        first_upload.set()
+        return await resolve(token, set_id, qr)
+
+    app.state.resolve = resolve_after_upload
+    # Задерживаем обе вставки до завершения чтения в двух разных периодах.
+    async with app.state.database.begin() as gate:
+        await gate.execute(text("LOCK TABLE submissions IN SHARE MODE"))
+        first = asyncio.create_task(send(client, qr, key=key))
+        await asyncio.wait_for(first_upload.wait(), timeout=5)
+        app.state.clock = lambda: DEADLINE
+        deadline = (DEADLINE + timedelta(hours=1)).isoformat()
+        opened = await client.post("/periods", headers=ADMIN, json={"deadline": deadline})
+        assert opened.status_code == 201
+        retry = asyncio.create_task(send(client, code() if changed else qr, key=key))
+        waiting = text("""
+            SELECT count(*) FROM pg_locks WHERE relation = 'submissions'::regclass
+            AND mode = 'RowExclusiveLock' AND NOT granted
+        """)
+        async with asyncio.timeout(5):
+            while await gate.scalar(waiting) < 2:
+                await asyncio.sleep(0.01)
+    results = await asyncio.gather(first, retry)
+    assert sorted(r.status_code for r in results) == [201, 409 if changed else 201]
+    saved = next(r.json() for r in results if r.status_code == 201)
+    if not changed:
+        assert results[0].json() == results[1].json()
+    assert (await client.get("/submissions", headers=REP)).json() == [saved]
+
+
 async def test_deadline_and_bonus_selection(client: AsyncClient) -> None:
     await open_period(client)
     bonus = code(bonus="multiply_3")

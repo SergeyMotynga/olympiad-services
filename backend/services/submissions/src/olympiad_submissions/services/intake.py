@@ -41,9 +41,8 @@ class Intake:
     async def current(self) -> Period | None:
         return await self.store.current(self.at)
 
-    async def previous(self, key: UUID, fingerprint: bytes) -> Submission | None:
-        entry = await self.db.get(Submission, key)
-        if entry and (entry.author_id != self.author or entry.fingerprint != fingerprint):
+    def receipt(self, entry: Submission, fingerprint: bytes) -> Submission:
+        if entry.author_id != self.author or entry.fingerprint != fingerprint:
             raise Conflict("Ключ отправки уже использован.")
         return entry
 
@@ -54,8 +53,8 @@ class Intake:
         digest.update(f":{task_number}:{manual}:{qr}".encode())
         fingerprint = digest.digest()
         async with self.db.begin():
-            if previous := await self.previous(key, fingerprint):
-                return previous
+            if previous := await self.db.get(Submission, key):
+                return self.receipt(previous, fingerprint)
         sheet, media_type = await to_thread(verify_photo, photo, qr, manual)
         tasks = await self.resolve(self.token, sheet.set_id, qr)
         number = select_task(sheet, tasks, task_number)
@@ -64,8 +63,6 @@ class Intake:
             if period is None:
                 raise Conflict("Приём ещё не открыт.")
             await self.store.lock_period(period.id)
-            if previous := await self.previous(key, fingerprint):
-                return previous
             entry = Submission(
                 id=key,
                 period_id=period.id,
@@ -84,8 +81,7 @@ class Intake:
                 bonus=sheet.bonus,
             )
             await self.decide(entry, period)
-            self.db.add(entry)
-        return entry
+            return self.receipt(await self.store.insert_or_get(entry), fingerprint)
 
     async def stats(self) -> list[tuple[UUID, int]]:
         period = await self.current()

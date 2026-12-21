@@ -7,6 +7,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 from sqlalchemy import BigInteger, DateTime, ForeignKey, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -50,6 +51,34 @@ class IntakeRepository:
         return (
             await self.db.scalars(select(Period).where(Period.id == id).with_for_update())
         ).one()
+
+    async def insert_or_get(self, entry: Submission) -> Submission:
+        """Ключ общий для всех периодов. После конфликта читаем победившую запись."""
+        query = (
+            insert(Submission)
+            .values(
+                id=entry.id,
+                period_id=entry.period_id,
+                author_id=entry.author_id,
+                received_at=entry.received_at,
+                fingerprint=entry.fingerprint,
+                team_number=entry.team_number,
+                sheet_id=entry.sheet_id,
+                manual=entry.manual,
+                qr=entry.qr,
+                photo=entry.photo,
+                media_type=entry.media_type,
+                task_id=entry.task_id,
+                task_number=entry.task_number,
+                attempt_number=entry.attempt_number,
+                bonus=entry.bonus,
+                reason=entry.reason,
+            )
+            .on_conflict_do_nothing(index_elements=[Submission.id])
+            .returning(Submission.id)
+        )
+        await self.db.execute(query)
+        return await self.db.get_one(Submission, entry.id)
 
     async def closed_by_bonus(self, row: Submission) -> bool:
         query = select(Submission.id).where(
