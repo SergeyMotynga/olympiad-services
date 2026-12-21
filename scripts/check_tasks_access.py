@@ -1,6 +1,7 @@
 """Сквозная проверка на свежем тестовом стенде Compose. Временно останавливает Access."""
 
 import json
+import sys
 import secrets
 import subprocess
 from urllib.error import HTTPError
@@ -114,6 +115,10 @@ def main():
     for missing in (denied, unavailable):
         request(issue + "/" + missing, admin, status=404)
     print("Access + Tasks: OK")
+    if "--with-submissions" in sys.argv:
+        from check_submissions import check_submissions
+
+        check_submissions(admin, representative, roles, task, request, compose)
 
 
 if __name__ == "__main__":

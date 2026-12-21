@@ -49,6 +49,14 @@ services:
       submissions:
         condition: service_healthy
 
+  monitor:
+    image: python:3.12-slim
+    command: ["python", "-B", "/monitor.py"]
+    volumes:
+      - ./scripts/monitor.py:/monitor.py:ro
+    ports:
+      - "127.0.0.1:8010:8010"
+
   access-cache:
     image: redis:7-alpine
     healthcheck:
