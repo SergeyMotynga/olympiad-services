@@ -9,10 +9,9 @@ import pytest_asyncio
 from alembic import command
 from alembic.config import Config
 from httpx import ASGITransport, AsyncClient, Response
+from olympiad_submissions.main import app
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
-
-from olympiad_submissions.main import app
 
 pytestmark = pytest.mark.asyncio
 ADMIN = {"Authorization": "Bearer admin"}
@@ -310,6 +309,37 @@ async def test_write_needs_list_even_on_retry(client: AsyncClient, operation: st
         assert result.status_code == 404
     app.state.check = access
     assert (await client.get("/submissions", headers=REP)).json() == [receipt.json()]
+
+
+async def test_upload_limit_before_reading_body(client: AsyncClient) -> None:
+    import asyncio
+
+    await open_period(client)
+    started, release = asyncio.Event(), asyncio.Event()
+    waiting = 0
+
+    async def hold(token: str, set_id: UUID, qr: str) -> dict[int, UUID]:
+        nonlocal waiting
+        waiting += 1
+        if waiting == 4:
+            started.set()
+        await release.wait()
+        return await resolve(token, set_id, qr)
+
+    app.state.resolve = hold
+    pending = asyncio.gather(*(send(client, code()) for _ in range(4)))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        for method, path in (("POST", "/submissions"), ("PATCH", f"/submissions/{uuid4()}")):
+            result = await client.request(method, path, headers=REP, content=b"invalid")
+            assert result.status_code == 503
+            assert result.headers["Retry-After"] == "2"
+        assert (await client.get("/submissions", headers=REP)).status_code == 200
+    finally:
+        release.set()
+        results = await pending
+    assert all(r.status_code == 201 for r in results)
+    assert (await send(client, code())).status_code == 201
 
 
 async def test_invalid_uploads_and_no_access(client: AsyncClient) -> None:

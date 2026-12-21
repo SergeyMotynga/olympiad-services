@@ -1,9 +1,8 @@
 from uuid import UUID
 
 import httpx
-from pydantic import BaseModel, ValidationError
-
 from olympiad_submissions.services.errors import Invalid, Unavailable
+from pydantic import BaseModel, ValidationError
 
 
 class NumberedTask(BaseModel):

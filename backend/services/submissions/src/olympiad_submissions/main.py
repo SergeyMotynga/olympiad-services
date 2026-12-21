@@ -1,5 +1,6 @@
-from asyncio import timeout
+from asyncio import BoundedSemaphore, timeout
 from collections.abc import AsyncIterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime
 from os import environ, getenv
@@ -8,10 +9,10 @@ import grpc
 import httpx
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
-from starlette.middleware.base import RequestResponseEndpoint
-
 from olympiad_runtime.api import readiness_router
 from olympiad_runtime.app import lifespan
+from starlette.middleware.base import RequestResponseEndpoint
+
 from olympiad_submissions.api.access import Access
 from olympiad_submissions.api.printing import Printing
 from olympiad_submissions.api.routes import router
@@ -22,6 +23,8 @@ from olympiad_submissions.services.errors import Conflict, Invalid, Unavailable
 async def startup(app: FastAPI) -> AsyncIterator[None]:
     async with lifespan(app), AsyncExitStack() as stack:
         app.state.clock = lambda: datetime.now(UTC)
+        app.state.uploads = BoundedSemaphore(4)
+        app.state.decoders = stack.enter_context(ThreadPoolExecutor(max_workers=2))
         app.state.check = None
         client = await stack.enter_async_context(
             httpx.AsyncClient(

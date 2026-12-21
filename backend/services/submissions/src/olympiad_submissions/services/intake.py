@@ -1,22 +1,28 @@
-from asyncio import to_thread
+from asyncio import get_running_loop
 from collections.abc import Awaitable, Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from hashlib import sha256
 from uuid import UUID
 
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from olympiad_submissions.repositories.intake import Filters, IntakeRepository, Period, Submission
 from olympiad_submissions.services.errors import Conflict, Invalid
 from olympiad_submissions.services.sheets import Sheet, verify_photo
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 Resolver = Callable[[str, UUID, str], Awaitable[dict[int, UUID]]]
 
 
 class Intake:
     def __init__(
-        self, db: AsyncSession, at: datetime, author: UUID, token: str, resolve: Resolver
+        self,
+        db: AsyncSession,
+        at: datetime,
+        author: UUID,
+        token: str,
+        resolve: Resolver,
+        decoders: ThreadPoolExecutor,
     ) -> None:
         self.db = db
         self.store = IntakeRepository(db)
@@ -24,6 +30,12 @@ class Intake:
         self.author = author
         self.token = token
         self.resolve = resolve
+        self.decoders = decoders
+
+    async def decode(self, photo: bytes, qr: str, manual: bool) -> tuple[Sheet, str]:
+        return await get_running_loop().run_in_executor(
+            self.decoders, verify_photo, photo, qr, manual
+        )
 
     async def open(self, deadline: datetime) -> Period:
         if deadline <= self.at:
@@ -55,7 +67,7 @@ class Intake:
         async with self.db.begin():
             if previous := await self.db.get(Submission, key):
                 return self.receipt(previous, fingerprint)
-        sheet, media_type = await to_thread(verify_photo, photo, qr, manual)
+        sheet, media_type = await self.decode(photo, qr, manual)
         tasks = await self.resolve(self.token, sheet.set_id, qr)
         number = select_task(sheet, tasks, task_number)
         async with self.db.begin():
@@ -137,7 +149,7 @@ class Intake:
             period_id = original.period_id
             previous_qr = original.qr
         if photo is not None and qr is not None:
-            sheet, media_type = await to_thread(verify_photo, photo, qr, manual)
+            sheet, media_type = await self.decode(photo, qr, manual)
         else:
             sheet = Sheet.model_validate_json(previous_qr)
         tasks = await self.resolve(self.token, sheet.set_id, qr or previous_qr)

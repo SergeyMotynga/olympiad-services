@@ -15,13 +15,12 @@ from fastapi import (
 )
 from fastapi.routing import APIRoute
 from fastapi.security import HTTPBearer
-from pydantic import AwareDatetime, BaseModel, Field
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from olympiad_submissions.api.access import registry
 from olympiad_submissions.repositories.intake import Filters
 from olympiad_submissions.services.errors import Unavailable
 from olympiad_submissions.services.intake import Intake
+from pydantic import AwareDatetime, BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 bearer = HTTPBearer(auto_error=False)
 WRITE_OPERATIONS = {"submissions:create", "submissions:update"}
@@ -72,7 +71,16 @@ class ProtectedRoute(APIRoute):
             request.state.token = credentials.credentials
             return await handle(request)
 
-        return protected
+        async def limited(request: Request) -> Response:
+            slots = request.app.state.uploads
+            if slots.locked():
+                raise HTTPException(
+                    503, "Много загрузок. Повторите отправку.", headers={"Retry-After": "2"}
+                )
+            async with slots:
+                return await protected(request)
+
+        return limited if self.name in WRITE_OPERATIONS else protected
 
 
 router = APIRouter(route_class=ProtectedRoute, dependencies=[Depends(bearer)])
@@ -86,6 +94,7 @@ async def intake(request: Request) -> AsyncIterator[Intake]:
             request.state.author,
             request.state.token,
             request.app.state.resolve,
+            request.app.state.decoders,
         )
 
 

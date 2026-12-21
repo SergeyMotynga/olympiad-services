@@ -3,10 +3,9 @@ from typing import Literal
 from uuid import UUID
 
 import zxingcpp
+from olympiad_submissions.services.errors import Invalid
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, ValidationError
-
-from olympiad_submissions.services.errors import Invalid
 
 
 class Sheet(BaseModel):
