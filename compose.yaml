@@ -24,6 +24,31 @@ services:
       timeout: 3s
       retries: 20
 
+  before-migrations: &snapshot
+    image: postgres:17-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: postgres_local
+    volumes:
+      - backups:/backups
+      - ./scripts/backup.sh:/backup.sh:ro
+    entrypoint: ["/bin/sh", "/backup.sh"]
+    command: ["protected"]
+
+  scheduled-backup:
+    <<: *snapshot
+    command: ["schedule"]
+    restart: on-failure
+    depends_on:
+      access:
+        condition: service_healthy
+      tasks-print:
+        condition: service_healthy
+      submissions:
+        condition: service_healthy
+
   access-cache:
     image: redis:7-alpine
     healthcheck:
@@ -35,6 +60,8 @@ services:
   access:
     <<: *backend
     depends_on:
+      before-migrations:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       access-cache:
@@ -61,6 +88,8 @@ services:
   tasks-print:
     <<: *backend
     depends_on:
+      before-migrations:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       access:
@@ -84,6 +113,8 @@ services:
   submissions:
     <<: *backend
     depends_on:
+      before-migrations:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       access:
@@ -102,6 +133,7 @@ services:
       - "127.0.0.1:8003:8000"
 
 volumes:
+  backups:
   pg_data:
 
 networks:
