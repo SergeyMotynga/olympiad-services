@@ -18,6 +18,7 @@ ADD https://github.com/SergeyMotynga/olympiad-services.git#c83c7d2457d8fa4fb48b5
 
 FROM runtime AS access
 COPY --from=access-source /repo/backend/ ./
+COPY runtime/src/olympiad_runtime/api/ ./runtime/src/olympiad_runtime/api/
 ARG SERVICE
 ARG APP_MODULE
 RUN uv sync --locked --no-dev --only-group codegen \

@@ -33,3 +33,12 @@ async def test_reports_not_ready_when_database_is_unavailable(
 
     assert response.status_code == 503
     assert response.json() == {"status": "not_ready"}
+
+
+@pytest.mark.parametrize("app", [access_app, tasks_print_app, submissions_app])
+@pytest.mark.asyncio
+async def test_live_without_database(app: FastAPI) -> None:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/live")
+    assert response.status_code == 200
+    assert response.json() == {"status": "alive"}
