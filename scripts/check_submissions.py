@@ -87,4 +87,6 @@ def check_submissions(admin, representative, roles, task, request, compose):
             compose("unpause", service)
     assert request(url, representative) == [row]
     assert correct().json()["team_number"] == 18
+    snapshot = compose("run", "--rm", "before-migrations", "regular")
+    assert "Связи приёма проверены" in snapshot, snapshot
     print("Access + Tasks + Submissions: OK")
