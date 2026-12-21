@@ -27,10 +27,12 @@ class CatalogService:
             self.tasks.add(task)
         return task
 
-    async def list_active(self, token: str) -> Sequence[TaskRecord]:
+    async def list_active(
+        self, token: str, limit: int, after: UUID | None, q: str
+    ) -> Sequence[TaskRecord]:
         await self.authorization.require(token, LIST_TASKS)
         async with self.transaction():
-            return await self.tasks.list_active()
+            return await self.tasks.list_active(limit, after, q)
 
     async def get(self, token: str, task_id: UUID) -> TaskRecord:
         await self.authorization.require(token, LIST_TASKS)

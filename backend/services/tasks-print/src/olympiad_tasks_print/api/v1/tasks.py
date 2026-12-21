@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 from olympiad_tasks_print.api.deps import Catalog, Token
 from olympiad_tasks_print.api.routes import ProtectedTaskRoute
@@ -18,8 +18,17 @@ async def create_task(data: TaskContent, token: Token, catalog: Catalog) -> Task
 
 @router.get("", name=LIST_TASKS)
 @registry.declare(LIST_TASKS, title="Читать каталог задач")
-async def list_tasks(token: Token, catalog: Catalog) -> list[TaskResponse]:
-    return [TaskResponse.model_validate(task) for task in await catalog.list_active(token)]
+async def list_tasks(
+    token: Token,
+    catalog: Catalog,
+    limit: int = Query(50, ge=1, le=100),
+    after: UUID | None = None,
+    q: str = Query("", max_length=200),
+) -> list[TaskResponse]:
+    return [
+        TaskResponse.model_validate(task)
+        for task in await catalog.list_active(token, limit, after, q.strip())
+    ]
 
 
 @router.get("/{task_id}", name=LIST_TASKS)

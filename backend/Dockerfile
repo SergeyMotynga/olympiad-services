@@ -14,7 +14,7 @@ CMD ["sh", "-c", "alembic upgrade head && exec uvicorn \"$APP_MODULE\" --host 0.
 
 # До слияния PR № 9 берём сервер Access из зафиксированной ревизии.
 FROM scratch AS access-source
-ADD https://github.com/SergeyMotynga/olympiad-services.git#c83c7d2457d8fa4fb48b5f8942ec6fbeb15d76af /repo
+ADD https://github.com/SergeyMotynga/olympiad-services.git#c4c2b84923d7f0c9c7b767c58ce8ce4cf9f0b733 /repo
 
 FROM runtime AS access
 COPY --from=access-source /repo/backend/ ./

@@ -9,6 +9,7 @@ from fastapi.routing import APIRoute
 from starlette.exceptions import HTTPException
 
 from olympiad_tasks_print.api.deps import bearer, get_authorization, require_token
+from olympiad_tasks_print.domain.operations import LIST_TASKS, PRINT_SHEETS
 
 
 class ProtectedTaskRoute(APIRoute):
@@ -25,6 +26,8 @@ class ProtectedTaskRoute(APIRoute):
                     raise
                 token = require_token(await bearer(request))
                 await get_authorization(request).require(token, self.name)
+                if self.name == PRINT_SHEETS and request.method == "POST":
+                    await get_authorization(request).require(token, LIST_TASKS)
                 raise
 
         return handle_request

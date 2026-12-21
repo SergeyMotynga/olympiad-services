@@ -40,6 +40,8 @@ async def check_access(token: str, operation: str) -> UUID | None:
     """Имитирует внешний сервис доступа с актуальной матрицей ролей."""
     if token == "unavailable":
         raise AccessUnavailable()
+    if token == "printer" and operation == "tasks:print":
+        return TEST_AUTHOR
     if token == "admin":
         return TEST_ADMIN
     if operation in {"tasks:list", "tasks:create", "tasks:update"}:
@@ -99,3 +101,13 @@ async def redis_client(
         AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http,
     ):
         yield http, cache
+
+
+@pytest_asyncio.fixture
+async def second_instance(database_url: str) -> AsyncIterator[AsyncClient]:
+    app = create_tasks_app(check_access, pdf_cache=MemoryPdfCache({}))
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http,
+    ):
+        yield http

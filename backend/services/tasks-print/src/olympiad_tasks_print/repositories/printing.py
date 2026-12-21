@@ -15,11 +15,19 @@ class PrintRepository:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
-    async def add_if_absent(self, print_set: PrintSetRecord) -> bool:
+    async def document(self, id: UUID) -> bytes | None:
+        from sqlalchemy import select
+
+        return (await self.db.scalars(select(PrintSet.document).where(PrintSet.id == id))).first()
+
+    async def add_if_absent(self, print_set: PrintSetRecord, pdf: bytes) -> bool:
         query = (
             insert(PrintSet)
             .values(
-                id=print_set.id, team_number=print_set.team_number, format=print_set.format.value
+                document=pdf,
+                id=print_set.id,
+                team_number=print_set.team_number,
+                format=print_set.format.value,
             )
             .on_conflict_do_nothing(index_elements=[PrintSet.id])
             .returning(PrintSet.id)

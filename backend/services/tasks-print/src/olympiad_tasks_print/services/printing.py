@@ -5,7 +5,7 @@ from json import dumps
 from uuid import UUID, uuid4
 
 from olympiad_tasks_print.domain.formats import MAX_SHEETS, BonusCode, PrintFormat
-from olympiad_tasks_print.domain.operations import PRINT_SHEETS
+from olympiad_tasks_print.domain.operations import LIST_TASKS, PRINT_SHEETS
 from olympiad_tasks_print.dto.printing import PrintSelection, PrintSetRecord, PrintSheetRecord
 from olympiad_tasks_print.exceptions.tasks import (
     InvalidPrintSelection,
@@ -15,6 +15,7 @@ from olympiad_tasks_print.exceptions.tasks import (
     TaskNotFound,
 )
 from olympiad_tasks_print.services.access import AuthorizationService
+from olympiad_tasks_print.services.renders import RenderQueue
 from olympiad_tasks_print.services.storage import (
     PdfCache,
     PrintStore,
@@ -34,18 +35,21 @@ class PrintService:
         authorization: AuthorizationService,
         render_pdf: Callable[[PrintSetRecord], bytes],
         cache: PdfCache | None,
+        renders: RenderQueue,
     ) -> None:
         self.transaction = transaction
         self.authorization = authorization
         self.render_pdf = render_pdf
         self.cache = cache
         self.tasks = tasks
+        self.renders = renders
         self.print_sets = print_sets
 
     async def create(
         self, token: str, selection: PrintSelection, issue_id: UUID | None = None
     ) -> tuple[UUID, bytes]:
         await self.authorization.require(token, PRINT_SHEETS)
+        await self.authorization.require(token, LIST_TASKS)
         if not selection.task_ids:
             raise InvalidPrintSelection("Выбери хотя бы одну задачу.")
         if any(count < 0 for count in selection.bonus_counts.values()):
@@ -58,15 +62,22 @@ class PrintService:
         if len(set(selection.task_ids)) != len(selection.task_ids):
             raise InvalidPrintSelection("Добавь каждую задачу в комплект один раз.")
 
+        key = issue_id or uuid4()
+        pdf = await self.renders.run(
+            ("issue", key), lambda: self._create(selection, key), selection
+        )
+        return key, pdf
+
+    async def _create(self, selection: PrintSelection, issue_id: UUID) -> bytes:
         async with self.transaction():
-            existing = await self.print_sets.get(issue_id) if issue_id is not None else None
+            existing = await self.print_sets.get(issue_id)
             if existing is None:
                 await self._check_tasks(selection.task_ids, lock=False)
         if existing is not None:
             return await self._repeat(existing, selection)
-        print_set, pdf = await to_thread(self._build_pdf, selection, issue_id or uuid4())
+        print_set, pdf = await to_thread(self._build_pdf, selection, issue_id)
         async with self.transaction():
-            created = await self.print_sets.add_if_absent(print_set)
+            created = await self.print_sets.add_if_absent(print_set, pdf)
             if created:
                 # При удалении во время рендера откатываем только новый выпуск.
                 await self._check_tasks(selection.task_ids, lock=True)
@@ -74,11 +85,9 @@ class PrintService:
             return await self._repeat(await self._stored_print_set(print_set.id), selection)
         if self.cache is not None:
             await self.cache.store(print_set.id, pdf)
-        return print_set.id, pdf
+        return pdf
 
-    async def _repeat(
-        self, existing: PrintSetRecord, selection: PrintSelection
-    ) -> tuple[UUID, bytes]:
+    async def _repeat(self, existing: PrintSetRecord, selection: PrintSelection) -> bytes:
         task_ids = list(dict.fromkeys(s.task_id for s in existing.sheets if s.task_id is not None))
         bonuses = Counter(s.bonus for s in existing.sheets if s.bonus is not None)
         if (
@@ -88,7 +97,7 @@ class PrintService:
             or bonuses != Counter(selection.bonus_counts)
         ):
             raise PrintSetConflict()
-        return existing.id, await self._pdf(existing.id, existing)
+        return await self._pdf(existing.id, existing)
 
     async def _check_tasks(self, task_ids: list[UUID], *, lock: bool) -> None:
         selected = await self.tasks.deletion_states(task_ids, lock=lock)
@@ -130,15 +139,22 @@ class PrintService:
 
     async def reprint(self, token: str, set_id: UUID) -> bytes:
         await self.authorization.require(token, PRINT_SHEETS)
-        return await self._pdf(set_id)
+        if self.cache is not None:
+            cached = await self.cache.get(set_id)
+            if cached is not None:
+                return cached
+        return await self.renders.run(("download", set_id), lambda: self._pdf(set_id))
 
     async def _pdf(self, set_id: UUID, stored: PrintSetRecord | None = None) -> bytes:
         if self.cache is not None:
             cached = await self.cache.get(set_id)
             if cached is not None:
                 return cached
-        print_set = stored or await self._stored_print_set(set_id)
-        pdf = await to_thread(self.render_pdf, print_set)
+        async with self.transaction():
+            pdf = await self.print_sets.document(set_id)
+        if pdf is None:
+            print_set = stored or await self._stored_print_set(set_id)
+            pdf = await to_thread(self.render_pdf, print_set)
         if self.cache is not None:
             await self.cache.store(set_id, pdf)
         return pdf

@@ -47,7 +47,7 @@ Catalog = Annotated[CatalogService, Depends(get_catalog)]
 
 def get_printing(request: Request, db: Database, authorization: Authorization) -> PrintService:
     cache: PdfCache | None = request.app.state.pdf_cache
-    return build_printing(db, authorization, cache)
+    return build_printing(db, authorization, cache, request.app.state.renders)
 
 
 Printing = Annotated[PrintService, Depends(get_printing)]
