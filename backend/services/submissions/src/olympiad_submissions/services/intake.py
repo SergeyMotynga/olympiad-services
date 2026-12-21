@@ -79,6 +79,10 @@ class Intake:
             self.db.add(entry)
         return entry
 
+    async def stats(self) -> list[tuple[UUID, int]]:
+        period = await self.current()
+        return await self.store.stats(period.id) if period else []
+
     async def history(self, filters: Filters) -> Sequence[Submission]:
         return await self.store.history(filters)
 

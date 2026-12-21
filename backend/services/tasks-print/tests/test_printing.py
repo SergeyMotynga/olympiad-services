@@ -349,3 +349,23 @@ async def test_manual_choices_only_include_requested_team(client: AsyncClient) -
     [page] = decode_pdf(issued.content)
     assert sorted(x["qr"] for x in response.json()) == sorted(page)
     assert [x["task_number"] for x in response.json()] == [1, 1]
+
+
+@pytest.mark.asyncio
+async def test_saved_document_survives_cache_eviction(
+    client: AsyncClient, pdf_documents: dict[UUID, bytes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tasks = await create_tasks(client, 1)
+    issued = await client.post(
+        "/print-sets",
+        headers=ADMIN,
+        json={"team_number": 5, "task_ids": tasks, "format": "standard"},
+    )
+    pdf_documents.clear()
+
+    def unexpected_render(record: PrintSetRecord) -> bytes:
+        pytest.fail("Повторный рендер выданного комплекта")
+
+    monkeypatch.setattr("olympiad_tasks_print.wiring.render_print_set", unexpected_render)
+    downloaded = await client.get(issued.headers["location"] + "/pdf", headers=ADMIN)
+    assert downloaded.content == issued.content

@@ -272,3 +272,13 @@ async def test_damaged_and_spare_copy(client: AsyncClient) -> None:
     assert result.json()["manual"]
     assert (await lookup()).json() == {"accepted": True}
     assert (await send(client, qr)).status_code == 409
+
+
+async def test_attempts_count_only_accepted(client: AsyncClient) -> None:
+    await open_period(client)
+    await send(client, code(format="domino", attempt_number=1))
+    await send(client, code(format="domino", attempt_number=2))
+    app.state.clock = lambda: DEADLINE
+    await send(client, code())
+    result = await client.get("/submissions/stats", headers=REP)
+    assert result.json() == [{"task_id": str(TASK), "attempts": 2}]

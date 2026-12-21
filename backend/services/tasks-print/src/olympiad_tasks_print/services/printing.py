@@ -66,7 +66,7 @@ class PrintService:
             return await self._repeat(existing, selection)
         print_set, pdf = await to_thread(self._build_pdf, selection, issue_id or uuid4())
         async with self.transaction():
-            created = await self.print_sets.add_if_absent(print_set)
+            created = await self.print_sets.add_if_absent(print_set, pdf)
             if created:
                 # При удалении во время рендера откатываем только новый выпуск.
                 await self._check_tasks(selection.task_ids, lock=True)
@@ -144,8 +144,11 @@ class PrintService:
             cached = await self.cache.get(set_id)
             if cached is not None:
                 return cached
-        print_set = stored or await self._stored_print_set(set_id)
-        pdf = await to_thread(self.render_pdf, print_set)
+        async with self.transaction():
+            pdf = await self.print_sets.document(set_id)
+        if pdf is None:
+            print_set = stored or await self._stored_print_set(set_id)
+            pdf = await to_thread(self.render_pdf, print_set)
         if self.cache is not None:
             await self.cache.store(set_id, pdf)
         return pdf

@@ -71,6 +71,17 @@ class IntakeRepository:
         )
         return await self.db.scalar(query) is not None
 
+    async def stats(self, period: UUID) -> list[tuple[UUID, int]]:
+        from sqlalchemy import func
+
+        query = (
+            select(Submission.task_id, func.count())
+            .where(Submission.period_id == period, Submission.reason.is_(None))
+            .group_by(Submission.task_id)
+            .order_by(Submission.task_id)
+        )
+        return [(task, count) for task, count in await self.db.execute(query) if task is not None]
+
     async def history(self, filters: Filters) -> Sequence[Submission]:
         query = (
             select(Submission)

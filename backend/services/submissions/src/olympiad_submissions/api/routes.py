@@ -202,3 +202,13 @@ class Lookup(BaseModel):
 @router.post("/submissions/lookup", name="submissions:list")
 async def lookup(body: Lookup, service: Service) -> dict[str, bool]:
     return {"accepted": await service.lookup(body.qr)}
+
+
+class Attempts(BaseModel):
+    task_id: UUID
+    attempts: int
+
+
+@router.get("/submissions/stats", name="submissions:list")
+async def stats(service: Service) -> list[Attempts]:
+    return [Attempts(task_id=task, attempts=count) for task, count in await service.stats()]

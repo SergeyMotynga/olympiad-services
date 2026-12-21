@@ -16,6 +16,7 @@ class PrintSet(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True)
     team_number: Mapped[int] = mapped_column(BigInteger())
     format: Mapped[str] = mapped_column(Text())
+    document: Mapped[bytes | None] = mapped_column(deferred=True)
     sheets: Mapped[list[PrintSheet]] = relationship(
         cascade="all, delete-orphan", order_by="PrintSheet.position", lazy="raise"
     )
