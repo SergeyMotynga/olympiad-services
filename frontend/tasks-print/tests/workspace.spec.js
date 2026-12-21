@@ -37,7 +37,13 @@ async function stubApi(page, options = {}) {
         ? { json: { login: 'demo', operations } }
         : { status: 401, json: { detail: 'Unauthorized' } })
     }
-    if (path === '/tasks' && method === 'GET') return route.fulfill({ json: tasks })
+    if (path === '/tasks' && method === 'GET') {
+      const params = new URL(request.url()).searchParams
+      const query = (params.get('q') || '').toLowerCase()
+      const start = tasks.findIndex((task) => task.id === params.get('after')) + 1
+      const matches = tasks.slice(start).filter((task) => (task.statement + task.answer).toLowerCase().includes(query))
+      return route.fulfill({ json: matches.slice(0, Number(params.get('limit') ?? 50)) })
+    }
     if (path === '/tasks' && method === 'POST') {
       const task = { id: first, ...body }
       tasks.push(task)
@@ -177,7 +183,7 @@ test('прокси передаёт HttpOnly-сессию как Bearer для A
       status = signedIn && request.headers.cookie?.includes('olympiad_session=proxy-test') &&
         request.headers['x-olympiad-cabinet'] === '1' ? 200 : 401
       body = status === 200 ? { login: 'demo', operations: author } : { detail: 'Unauthorized' }
-    } else if (request.url === '/tasks') {
+    } else if (request.url.split('?')[0] === '/tasks') {
       taskHeaders.push(request.headers)
       status = request.headers.authorization === 'Bearer proxy-test' ? 200 : 401
       body = status === 200 ? fixtures : { detail: 'Unauthorized' }
@@ -221,7 +227,12 @@ test('повтор после обрыва сохраняет ключ, новы
   await page.getByLabel('Количество бланков +2').fill('99')
   await submit.click()
   await expect(page.getByRole('alert')).toContainText('Повторите попытку')
+  await page.reload()
+  await expect(page.getByLabel('Номер команды')).toHaveValue('7')
+  await expect(page.getByLabel('Количество бланков +2')).toHaveValue('99')
+  await expect(page.getByRole('checkbox').first()).toBeChecked()
   await submit.click()
+  await expect(page).toHaveURL(new RegExp(setId + '$'))
   await page.getByRole('button', { name: 'Новый комплект' }).click()
   await page.getByRole('checkbox').first().check()
   await submit.click()
@@ -231,4 +242,41 @@ test('повтор после обрыва сохраняет ключ, новы
   expect(keys[0]).toMatch(/^[a-f0-9-]{36}$/)
   expect(keys[1]).toBe(keys[0])
   expect(keys[2]).not.toBe(keys[0])
+})
+
+test('с правом печати без каталога можно открыть только готовый комплект', async ({ page }) => {
+  const requests = await stubApi(page, { operations: ['tasks:print'] })
+  await page.goto('./')
+  await page.getByLabel('Код комплекта').fill(setId)
+  await page.getByRole('button', { name: 'Открыть комплект' }).click()
+  await expect(page.getByRole('heading', { name: 'Комплект бланков' })).toBeVisible()
+  await expect(page.getByText('Новый комплект')).toHaveCount(0)
+  expect(requests.some(({ path }) => path === '/tasks')).toBe(false)
+})
+
+test('выбор для печати сохраняется при переходе и поиске', async ({ page }) => {
+  const initial = Array.from({ length: 51 }, (_, i) => ({ id: String(i), statement: 'Задача ' + i, answer: '0' }))
+  const requests = await stubApi(page, { initial })
+  await page.goto('print')
+  await page.getByRole('checkbox').first().check()
+  await page.getByRole('button', { name: 'Далее' }).click()
+  await expect(page.getByRole('checkbox')).toHaveCount(1)
+  await page.getByRole('checkbox').first().check()
+  await page.getByRole('searchbox').fill('Задача 29')
+  await expect(page.getByRole('checkbox', { name: /Задача 29/ })).toBeVisible()
+  await page.getByLabel('Номер команды').fill('12')
+  await page.getByRole('button', { name: 'Сформировать PDF' }).click()
+  await expect(page.getByRole('heading', { name: 'Комплект бланков' })).toBeVisible()
+  expect(requests.find(({ path }) => path === '/print-sets').body.task_ids).toEqual(['0', '50'])
+})
+
+test('проверяющий видит все допустимые ответы и последнюю полную страницу', async ({ page }) => {
+  const initial = Array.from({ length: 50 }, (_, i) => ({ id: String(i), statement: 'Задача ' + i, answer: i ? '0' : '5 см\n---\n50 мм' }))
+  await stubApi(page, { operations: ['tasks:list'], initial })
+  await page.goto('catalog')
+  await expect(page.getByText('Задача 0', { exact: true })).toBeVisible()
+  await expect(page.getByText('Допустимо несколько ответов')).toBeVisible()
+  await expect(page.getByText('50 мм', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Далее' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Редактировать задачу' })).toHaveCount(0)
 })

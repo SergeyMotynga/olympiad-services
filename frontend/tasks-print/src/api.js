@@ -38,7 +38,7 @@ async function request(path, { method = 'GET', body, signal, pdf = false, image 
       401: path === '/auth/login' ? 'Проверьте логин и пароль.' : 'Сессия завершилась. Войдите снова.',
       404: 'Страница или запись не найдена.',
       422: 'Проверьте значения в форме.',
-      503: 'Сервис доступа недоступен. Повторите попытку позже.',
+      503: response.headers.has('Retry-After') ? 'Очередь печати заполнена. Повторите попытку.' : 'Сервис доступа недоступен. Повторите попытку позже.',
     }
     if (path.startsWith('/intake/') && typeof data?.detail === 'string' && ![401, 404].includes(response.status)) {
       throw new ApiError(data.detail, response.status)
@@ -73,7 +73,12 @@ export const api = {
   currentAccount: (signal) => request('/auth/me', { signal }),
   login: (body) => request('/auth/login', { method: 'POST', body }),
   logout: () => request('/auth/logout', { method: 'POST' }),
-  tasks: (signal) => request('/tasks', { signal }),
+  tasks: (signal, q, after) => {
+    const params = new URLSearchParams({ limit: '51' })
+    if (q) params.set('q', q)
+    if (after) params.set('after', after)
+    return request('/tasks?' + params, { signal })
+  },
   saveTask: (task, body) => request(task ? '/tasks/' + task.id : '/tasks', {
     method: task ? 'PATCH' : 'POST',
     body,

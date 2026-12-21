@@ -1,8 +1,18 @@
 import { useState } from 'react'
 import { BookOpen, FileText, Pencil, Plus, Trash2 } from 'lucide-react'
 import { api } from './api.js'
-import { matchingTasks, useCatalog } from './catalog-data.js'
-import { Dialog, MathText, TaskSearch } from './fields.jsx'
+import { useCatalog } from './catalog-data.js'
+import { Dialog, MathText, Pages, TaskSearch } from './fields.jsx'
+
+function Answers({ answer }) {
+  const variants = answer.split(/^[ \t]*---[ \t]*$/m).map((text) => text.trim()).filter(Boolean)
+  return <>
+    {variants.length > 1 && <strong>Допустимо несколько ответов</strong>}
+    {variants.map((text, index) => <p className="answer" key={index}>
+      <span>{variants.length > 1 ? 'Вариант ' + (index + 1) : 'Ответ'}</span> <MathText>{text}</MathText>
+    </p>)}
+  </>
+}
 
 function TaskDialog({ action, onClose, onSave, onDelete, onError }) {
   const [busy, setBusy] = useState(false)
@@ -17,6 +27,10 @@ function TaskDialog({ action, onClose, onSave, onDelete, onError }) {
     const answer = form.get('answer')?.trim()
     if (!removing && (!statement || !answer)) {
       setError('Заполните условие и эталонный ответ.')
+      return
+    }
+    if (!removing && answer.split(/^[ \t]*---[ \t]*$/m).some((text) => !text.trim())) {
+      setError('Заполните каждый вариант ответа.')
       return
     }
     const content = task && !removing
@@ -52,6 +66,7 @@ function TaskDialog({ action, onClose, onSave, onDelete, onError }) {
         : <>
           <label>Условие<textarea name="statement" rows={6} required autoFocus defaultValue={task?.statement} /></label>
           <label>Эталонный ответ<textarea name="answer" rows={3} required defaultValue={task?.answer} /></label>
+          <p className="muted small">Разделите допустимые ответы строкой из трёх дефисов <code>---</code>.</p>
           <p className="muted small">Формулы LaTeX можно записать между знаками <code>$…$</code> или <code>$$…$$</code>.</p>
         </>}
       {error && <p className="error" role="alert">{error}</p>}
@@ -67,10 +82,9 @@ function TaskDialog({ action, onClose, onSave, onDelete, onError }) {
 
 export function Catalog({ canCreate, canEdit, onError }) {
   const catalog = useCatalog()
-  const [search, setSearch] = useState('')
+  const { search, setSearch, tasks: visible } = catalog
   const [action, setAction] = useState(null)
   const [status, setStatus] = useState('')
-  const visible = matchingTasks(catalog.tasks, search)
 
   return <>
     <div className="page-heading">
@@ -93,7 +107,7 @@ export function Catalog({ canCreate, canEdit, onError }) {
         : <ul className="task-list">
           {visible.map((task) => <li className="task-row" key={task.id}>
             <div className="task-copy"><MathText>{task.statement}</MathText>
-              <p className="answer"><span>Ответ</span> <MathText>{task.answer}</MathText></p>
+              <Answers answer={task.answer} />
             </div>
             {canEdit && <div className="row-actions">
               <button className="icon-button" aria-label="Редактировать задачу" title="Редактировать задачу" onClick={() => setAction({ type: 'edit', task })}><Pencil size={17} /></button>
@@ -101,14 +115,15 @@ export function Catalog({ canCreate, canEdit, onError }) {
             </div>}
           </li>)}
         </ul>}
+      <Pages catalog={catalog} />
     </section>
     {action && (action.type === 'create' ? canCreate : canEdit) && <TaskDialog action={action} onClose={() => setAction(null)}
-      onError={onError} onSave={(task) => {
-        catalog.save(task)
+      onError={onError} onSave={() => {
+        catalog.reload()
         setSearch('')
         setStatus(action.type === 'create' ? 'Задача создана.' : 'Задача обновлена.')
-      }} onDelete={(id) => {
-        catalog.remove(id)
+      }} onDelete={() => {
+        catalog.reload()
         setStatus('Задача удалена.')
       }} />}
   </>

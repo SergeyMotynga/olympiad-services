@@ -139,7 +139,7 @@ export function App() {
         <Routes>
           <Route index element={canList || canPrint || canReceive ? <Navigate replace to={canList ? '/catalog' : canPrint ? '/print' : '/intake'} /> : <NotFound />} />
           <Route path="catalog" element={canList ? <Catalog canCreate={operations.has('tasks:create')} canEdit={operations.has('tasks:update')} onError={operationFailed} /> : <NotFound />} />
-          <Route path="print" element={canPrint ? <PrintPage canList={canList} onError={operationFailed} /> : <NotFound />} />
+          <Route path="print" element={canPrint ? <PrintPage key={session.account.login} account={session.account.account_id ?? session.account.login} canList={canList} onError={operationFailed} /> : <NotFound />} />
           <Route path="intake" element={canReceive ? <Intake key={session.account.account_id} account={session.account} operations={operations} onError={operationFailed} /> : <NotFound />} />
           <Route path="*" element={<NotFound />} />
         </Routes>

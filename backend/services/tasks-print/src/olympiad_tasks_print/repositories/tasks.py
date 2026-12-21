@@ -31,8 +31,15 @@ class TaskRepository:
             .values(statement=task.statement, answer=task.answer, deleted_at=task.deleted_at)
         )
 
-    async def list_active(self) -> Sequence[TaskRecord]:
-        query = select(Task).where(Task.deleted_at.is_(None)).order_by(Task.id)
+    async def list_active(self, limit: int, after: UUID | None, q: str) -> Sequence[TaskRecord]:
+        query = select(Task).where(Task.deleted_at.is_(None)).order_by(Task.id).limit(limit)
+        if after is not None:
+            query = query.where(Task.id > after)
+        if q:
+            query = query.where(
+                Task.statement.icontains(q, autoescape=True)
+                | Task.answer.icontains(q, autoescape=True)
+            )
         return [_task_record(task) for task in await self.db.scalars(query)]
 
     async def get(self, task_id: UUID, *, lock: bool = False) -> TaskRecord | None:

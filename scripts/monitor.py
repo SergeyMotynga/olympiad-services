@@ -8,6 +8,7 @@ from urllib.request import urlopen
 
 SERVICES = {
     "access": "Доступ и роли",
+    "access-login": "Вход в систему",
     "tasks-print": "Задачи и печать",
     "submissions": "Приём бланков",
 }
@@ -36,8 +37,9 @@ def evaluate(samples):
 
 def probe(service):
     start = perf_counter()
+    endpoint = "access:8000/ready/login" if service == "access-login" else f"{service}:8000/ready"
     try:
-        with urlopen(f"http://{service}:8000/ready", timeout=2) as response:
+        with urlopen(f"http://{endpoint}", timeout=3) as response:
             response.read()
         return (perf_counter() - start) * 1000
     except OSError:
@@ -45,7 +47,7 @@ def probe(service):
 
 
 def collect():
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=len(SERVICES)) as pool:
         while True:
             for service, value in zip(SERVICES, pool.map(probe, SERVICES), strict=True):
                 SAMPLES[service].append(value)
@@ -91,7 +93,7 @@ class Dashboard(BaseHTTPRequestHandler):
         <style>body{font:16px system-ui;color:#22213e;background:#f5f5fa;max-width:860px;margin:auto;padding:20px}
         section{background:white;border-radius:16px;padding:18px;margin:12px 0}
         h2{font-size:18px;margin:0}svg{width:100%}</style>
-        <h1>Время ответа сервисов</h1><p>Карты Шухарта для /ready в мс. Среднее и границы ±3σ
+        <h1>Время ответа сервисов</h1><p>Карты Шухарта для /ready и /ready/login в мс. Среднее и границы ±3σ
         по первым 20 успешным замерам в окне. Красные столбцы обозначают ошибки.</p>"""
             + cards
             + "</html>"

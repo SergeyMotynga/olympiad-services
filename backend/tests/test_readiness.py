@@ -6,7 +6,14 @@ from httpx import ASGITransport, AsyncClient
 
 from olympiad_access.main import app as access_app
 from olympiad_submissions.main import app as submissions_app
-from olympiad_tasks_print.main import app as tasks_print_app
+from olympiad_tasks_print.main import create_tasks_app
+
+
+async def deny(token: str, operation: str) -> None:
+    return None
+
+
+tasks_print_app = create_tasks_app(deny)
 
 
 @pytest.mark.parametrize("app", [access_app, tasks_print_app, submissions_app])

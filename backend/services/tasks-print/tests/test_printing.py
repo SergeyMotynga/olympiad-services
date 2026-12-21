@@ -275,7 +275,7 @@ async def test_concurrent_issue_requests_return_same_sheets(client: AsyncClient)
 
 @pytest.mark.asyncio
 async def test_slow_retry_keeps_issued_set_after_task_deletion(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+    second_instance: AsyncClient, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     loop = get_running_loop()
     started = loop.create_future()
@@ -294,7 +294,7 @@ async def test_slow_retry_keeps_issued_set_after_task_deletion(
     pending = create_task(client.post("/print-sets", headers=headers, json=body))
     try:
         await wait_for(started, 5)
-        issued = await client.post("/print-sets", headers=headers, json=body)
+        issued = await second_instance.post("/print-sets", headers=headers, json=body)
         assert issued.status_code == 201
         assert (await client.delete(f"/tasks/{task_id}", headers=AUTHOR)).status_code == 204
     finally:
