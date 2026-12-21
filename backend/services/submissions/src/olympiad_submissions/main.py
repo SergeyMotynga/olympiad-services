@@ -9,10 +9,10 @@ import grpc
 import httpx
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
-from olympiad_runtime.api import readiness_router
-from olympiad_runtime.app import lifespan
 from starlette.middleware.base import RequestResponseEndpoint
 
+from olympiad_runtime.api import readiness_router
+from olympiad_runtime.app import lifespan
 from olympiad_submissions.api.access import Access
 from olympiad_submissions.api.printing import Printing
 from olympiad_submissions.api.routes import router

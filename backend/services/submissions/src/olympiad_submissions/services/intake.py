@@ -1,6 +1,7 @@
 from asyncio import get_running_loop
 from collections.abc import Awaitable, Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractAsyncContextManager
 from datetime import datetime
 from hashlib import sha256
 from uuid import UUID
@@ -8,8 +9,6 @@ from uuid import UUID
 from olympiad_submissions.repositories.intake import Filters, IntakeRepository, Period, Submission
 from olympiad_submissions.services.errors import Conflict, Invalid
 from olympiad_submissions.services.sheets import Sheet, verify_photo
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
 
 Resolver = Callable[[str, UUID, str], Awaitable[dict[int, UUID]]]
 
@@ -17,15 +16,16 @@ Resolver = Callable[[str, UUID, str], Awaitable[dict[int, UUID]]]
 class Intake:
     def __init__(
         self,
-        db: AsyncSession,
+        store: IntakeRepository,
+        transaction: Callable[[], AbstractAsyncContextManager[object]],
         at: datetime,
         author: UUID,
         token: str,
         resolve: Resolver,
         decoders: ThreadPoolExecutor,
     ) -> None:
-        self.db = db
-        self.store = IntakeRepository(db)
+        self.store = store
+        self.transaction = transaction
         self.at = at
         self.author = author
         self.token = token
@@ -41,13 +41,8 @@ class Intake:
         if deadline <= self.at:
             raise Invalid("Укажите будущий срок окончания.")
         period = Period(opened_at=self.at, deadline=deadline, author_id=self.author)
-        try:
-            async with self.db.begin():
-                self.db.add(period)
-        except IntegrityError as exc:
-            if getattr(exc.orig, "sqlstate", None) != "23P01":
-                raise
-            raise Conflict("Приём уже открыт.") from exc
+        async with self.transaction():
+            await self.store.open(period)
         return period
 
     async def current(self) -> Period | None:
@@ -64,13 +59,13 @@ class Intake:
         digest = sha256(photo)
         digest.update(f":{task_number}:{manual}:{qr}".encode())
         fingerprint = digest.digest()
-        async with self.db.begin():
-            if previous := await self.db.get(Submission, key):
+        async with self.transaction():
+            if previous := await self.store.get(key):
                 return self.receipt(previous, fingerprint)
         sheet, media_type = await self.decode(photo, qr, manual)
         tasks = await self.resolve(self.token, sheet.set_id, qr)
         number = select_task(sheet, tasks, task_number)
-        async with self.db.begin():
+        async with self.transaction():
             period = await self.current()
             if period is None:
                 raise Conflict("Приём ещё не открыт.")
@@ -142,8 +137,8 @@ class Intake:
             raise Invalid("Для замены нужны фото и QR.")
         if photo is None and team_number is None and task_number is None:
             raise Invalid("Укажите исправление.")
-        async with self.db.begin():
-            original = await self.db.get(Submission, id)
+        async with self.transaction():
+            original = await self.store.get(id)
             if not original:
                 return None
             period_id = original.period_id
@@ -153,9 +148,9 @@ class Intake:
         else:
             sheet = Sheet.model_validate_json(previous_qr)
         tasks = await self.resolve(self.token, sheet.set_id, qr or previous_qr)
-        async with self.db.begin():
+        async with self.transaction():
             period = await self.store.lock_period(period_id)
-            entry = await self.db.get_one(Submission, id, populate_existing=True)
+            entry = await self.store.reload(id)
             if entry.revision != revision:
                 raise Conflict("Запись изменилась. Обновите историю.")
             if photo is not None and qr is not None:
@@ -177,8 +172,7 @@ class Intake:
             entry.edited_by = self.author
             entry.edited_at = self.at
             entry.revision += 1
-            with self.db.no_autoflush:
-                await self.decide(entry, period)
+            await self.decide(entry, period)
         return entry
 
 

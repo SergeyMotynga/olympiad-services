@@ -8,8 +8,11 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import BigInteger, DateTime, ForeignKey, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from olympiad_submissions.services.errors import Conflict
 
 
 class Base(DeclarativeBase):
@@ -36,6 +39,21 @@ class Filters:
 class IntakeRepository:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
+
+    async def open(self, period: Period) -> None:
+        self.db.add(period)
+        try:
+            await self.db.flush()
+        except IntegrityError as exc:
+            if getattr(exc.orig, "sqlstate", None) != "23P01":
+                raise
+            raise Conflict("Приём уже открыт.") from exc
+
+    async def get(self, id: UUID) -> Submission | None:
+        return await self.db.get(Submission, id)
+
+    async def reload(self, id: UUID) -> Submission:
+        return await self.db.get_one(Submission, id, populate_existing=True)
 
     async def current(self, at: datetime) -> Period | None:
         return (
@@ -75,10 +93,10 @@ class IntakeRepository:
                 reason=entry.reason,
             )
             .on_conflict_do_nothing(index_elements=[Submission.id])
-            .returning(Submission.id)
+            .returning(Submission)
         )
-        await self.db.execute(query)
-        return await self.db.get_one(Submission, entry.id)
+        saved = await self.db.scalar(query)
+        return saved if saved is not None else await self.reload(entry.id)
 
     async def closed_by_bonus(self, row: Submission) -> bool:
         query = select(Submission.id).where(

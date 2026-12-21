@@ -15,12 +15,13 @@ from fastapi import (
 )
 from fastapi.routing import APIRoute
 from fastapi.security import HTTPBearer
-from olympiad_submissions.api.access import registry
-from olympiad_submissions.repositories.intake import Filters
-from olympiad_submissions.services.errors import Unavailable
-from olympiad_submissions.services.intake import Intake
 from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from olympiad_submissions.api.access import registry
+from olympiad_submissions.repositories.intake import Filters, IntakeRepository
+from olympiad_submissions.services.errors import Unavailable
+from olympiad_submissions.services.intake import Intake
 
 bearer = HTTPBearer(auto_error=False)
 WRITE_OPERATIONS = {"submissions:create", "submissions:update"}
@@ -87,9 +88,12 @@ router = APIRouter(route_class=ProtectedRoute, dependencies=[Depends(bearer)])
 
 
 async def intake(request: Request) -> AsyncIterator[Intake]:
-    async with AsyncSession(request.app.state.database, expire_on_commit=False) as db:
+    async with AsyncSession(
+        request.app.state.database, expire_on_commit=False, autoflush=False
+    ) as db:
         yield Intake(
-            db,
+            IntakeRepository(db),
+            db.begin,
             request.state.at,
             request.state.author,
             request.state.token,

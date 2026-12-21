@@ -1,6 +1,7 @@
 from uuid import UUID
 
 import grpc
+
 from olympiad_contracts.access_pb2 import (
     CheckAccessRequest,
     PermissionDeclaration,
