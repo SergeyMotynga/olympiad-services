@@ -74,6 +74,7 @@ jobs:
           fi
       - name: Проверить поведение
         env:
+          MEASURE_PRINT: "1"
           ACCESS_TEST_DATABASE_URL: postgresql+asyncpg://access_test_app:access_test@127.0.0.1:55432/access_test
           SUBMISSIONS_TEST_DATABASE_URL: postgresql+asyncpg://submissions_test_app:submissions_test@127.0.0.1:55434/submissions_test
           TASKS_PRINT_TEST_DATABASE_URL: postgresql+asyncpg://tasks_print_test_app:tasks_print_test@127.0.0.1:55433/tasks_print_test
