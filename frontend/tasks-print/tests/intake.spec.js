@@ -1,0 +1,53 @@
+import { test, expect } from '@playwright/test'
+import QRCode from 'qrcode'
+import { randomUUID } from 'node:crypto'
+
+test('представитель читает QR, отправляет бонус и исправляет команду с телефона', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  const actor = randomUUID()
+  const operations = ['submissions:list', 'submissions:create', 'submissions:update']
+  const qr = JSON.stringify({ version: 1, set_id: randomUUID(), sheet_id: randomUUID(),
+    format: 'standard', team_number: 12, bonus: 'multiply_3' })
+  const image = await QRCode.toBuffer(qr, { scale: 6 })
+  const rows = []
+  await page.route('**/tasks-print/api/**', async route => {
+    const req = route.request()
+    const { pathname } = new URL(req.url())
+    if (pathname.endsWith('/auth/me')) return route.fulfill({ json: { login: 'user', account_id: actor, operations } })
+    if (pathname.endsWith('/periods/current')) return route.fulfill({ json: { active: true, deadline: new Date(Date.now() + 60000) } })
+    if (pathname.endsWith('/photo')) return route.fulfill({ contentType: 'image/png', body: image })
+    if (req.method() === 'POST') {
+      expect(req.headers()['idempotency-key']).toBeTruthy()
+      expect(req.postDataBuffer().toString()).toContain(qr)
+      expect(req.postDataBuffer().toString()).toContain('name="task_number"\r\n\r\n3')
+      rows.push({ id: randomUUID(), received_at: new Date(), team_number: 12, task_number: 3,
+        bonus: 'multiply_3', author_id: actor, status: 'accepted', revision: 1 })
+      return route.fulfill({ json: rows[0], status: 201 })
+    }
+    if (req.method() === 'PATCH') {
+      expect(req.postDataBuffer().toString()).toContain('name="team_number"\r\n\r\n15')
+      rows[0].team_number = 15
+      return route.fulfill({ json: rows[0] })
+    }
+    return route.fulfill({ json: rows })
+  })
+  await page.goto('./')
+  await expect(page.getByText('Открыть приём')).toHaveCount(0)
+  await page.getByText('Принять ответ').click()
+  const file = page.locator('input[type=file]').last()
+  const blank = await page.locator('h1').screenshot()
+  await file.setInputFiles({ name: 'blank.png', mimeType: 'image/png', buffer: blank })
+  await expect(page.getByRole('alert')).toContainText('QR не читается')
+  await expect(page.getByText('Отправить бланк')).toBeDisabled()
+  expect(rows).toHaveLength(0)
+  await file.setInputFiles({ name: 'answer.png', mimeType: 'image/png', buffer: image })
+  await page.getByLabel('Номер задачи с бланка ×3').fill('3')
+  await page.getByText('Отправить бланк').click()
+  await expect(page.getByRole('status')).toContainText('Бланк принят')
+  await page.getByText('Исправить', { exact: true }).click()
+  await page.getByLabel('Номер команды').fill('15')
+  await page.getByText('Сохранить исправление').click()
+  await expect(page.getByText('Команда 15 · Задача №3')).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
+  expect(rows).toHaveLength(1)
+})

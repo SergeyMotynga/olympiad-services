@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { BookOpen, ChevronRight, LogOut, Printer, Sigma } from 'lucide-react'
+import { Intake } from './Intake.jsx'
+import { ScanLine, BookOpen, ChevronRight, LogOut, Printer, Sigma } from 'lucide-react'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { api } from './api.js'
 import { Catalog } from './Catalog.jsx'
@@ -111,17 +112,19 @@ export function App() {
   const operations = new Set(session.account.operations)
   const canList = operations.has('tasks:list')
   const canPrint = operations.has('tasks:print')
-  const sectionName = canPrint && location.pathname === '/print' ? 'Печать бланков'
+  const canReceive = operations.has('submissions:list')
+  const sectionName = canReceive && location.pathname === '/intake' ? 'Приём бланков' : canPrint && location.pathname === '/print' ? 'Печать бланков'
     : canList && location.pathname === '/catalog' ? 'Каталог задач' : null
 
   return <div className="workspace">
     <a className="skip" href="#main">К содержимому</a>
     <aside className="sidebar">
       <Brand />
-      {(canList || canPrint) && <nav aria-label="Задачи и печать">
-        <span className="nav-caption">Задачи и печать</span>
+      {(canList || canPrint || canReceive) && <nav aria-label="Разделы кабинета">
+        <span className="nav-caption">Материалы игры</span>
         {canList && <NavLink to="/catalog"><BookOpen size={19} />Каталог задач</NavLink>}
         {canPrint && <NavLink to="/print"><Printer size={19} />Печать бланков</NavLink>}
+        {canReceive && <NavLink to="/intake"><ScanLine size={19} />Приём бланков</NavLink>}
       </nav>}
       <div className="profile">
         <span className="avatar" aria-hidden="true">{Array.from(session.account.login)[0]?.toUpperCase()}</span>
@@ -134,9 +137,10 @@ export function App() {
       <main className="content" id="main" tabIndex={-1}>
         {logoutError && <p role="alert" className="error">{logoutError}</p>}
         <Routes>
-          <Route index element={canList || canPrint ? <Navigate replace to={canList ? '/catalog' : '/print'} /> : <NotFound />} />
+          <Route index element={canList || canPrint || canReceive ? <Navigate replace to={canList ? '/catalog' : canPrint ? '/print' : '/intake'} /> : <NotFound />} />
           <Route path="catalog" element={canList ? <Catalog canCreate={operations.has('tasks:create')} canEdit={operations.has('tasks:update')} onError={operationFailed} /> : <NotFound />} />
           <Route path="print" element={canPrint ? <PrintPage canList={canList} onError={operationFailed} /> : <NotFound />} />
+          <Route path="intake" element={canReceive ? <Intake key={session.account.account_id} account={session.account} operations={operations} onError={operationFailed} /> : <NotFound />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>

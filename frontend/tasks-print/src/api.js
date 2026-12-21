@@ -7,13 +7,14 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path, { method = 'GET', body, signal, pdf = false, issueId } = {}) {
+async function request(path, { method = 'GET', body, signal, pdf = false, image = false, issueId } = {}) {
   const headers = {
     Accept: pdf ? 'application/pdf' : 'application/json',
     'X-Olympiad-Cabinet': '1',
   }
   if (issueId) headers['Idempotency-Key'] = issueId
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  const multipart = body instanceof FormData
+  if (!multipart && body !== undefined) headers['Content-Type'] = 'application/json'
 
   let response
   try {
@@ -24,7 +25,7 @@ async function request(path, { method = 'GET', body, signal, pdf = false, issueI
       credentials: 'same-origin',
       cache: 'no-store',
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: multipart ? body : JSON.stringify(body),
     })
   } catch (error) {
     if (signal?.aborted) throw error
@@ -39,12 +40,16 @@ async function request(path, { method = 'GET', body, signal, pdf = false, issueI
       422: 'Проверьте значения в форме.',
       503: 'Сервис доступа недоступен. Повторите попытку позже.',
     }
+    if (path.startsWith('/intake/') && typeof data?.detail === 'string' && ![401, 404].includes(response.status)) {
+      throw new ApiError(data.detail, response.status)
+    }
     throw new ApiError(
       messages[response.status] ?? (typeof data?.detail === 'string' ? data.detail : 'Запрос не выполнен.'),
       response.status,
     )
   }
   if (response.status === 204) return
+  if (image) return response.blob()
   if (pdf) {
     if (!response.headers.get('content-type')?.startsWith('application/pdf')) {
       throw new ApiError('Сервис не вернул PDF. Повторите попытку.')
@@ -56,6 +61,12 @@ async function request(path, { method = 'GET', body, signal, pdf = false, issueI
 }
 
 export const api = {
+  period: (signal) => request('/intake/periods/current', { signal }),
+  openPeriod: (deadline) => request('/intake/periods', { method: 'POST', body: { deadline } }),
+  submissions: (query, signal) => request('/intake/submissions?' + query, { signal }),
+  photo: (id, signal) => request('/intake/submissions/' + id + '/photo', { image: true, signal }),
+  submit: (body, issueId) => request('/intake/submissions', { method: 'POST', body, issueId }),
+  correct: (id, body) => request('/intake/submissions/' + id, { method: 'PATCH', body }),
   currentAccount: (signal) => request('/auth/me', { signal }),
   login: (body) => request('/auth/login', { method: 'POST', body }),
   logout: () => request('/auth/logout', { method: 'POST' }),

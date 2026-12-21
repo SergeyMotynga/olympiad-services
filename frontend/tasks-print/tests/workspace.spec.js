@@ -159,7 +159,7 @@ test('представитель не видит закрытые разделы
   const requests = await stubApi(page, { operations: ['submissions:list'] })
   await page.goto('print')
   await expect(page.getByRole('heading', { name: 'Страница не найдена' })).toBeVisible()
-  await expect(page.getByRole('navigation')).toHaveCount(0)
+  await expect(page.getByRole('navigation').getByRole('link')).toHaveText(['Приём бланков'])
   expect(requests.map(({ path }) => path)).toEqual(['/auth/me'])
 })
 
