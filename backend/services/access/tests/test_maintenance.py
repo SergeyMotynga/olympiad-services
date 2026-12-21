@@ -65,3 +65,17 @@ async def test_retire_permission_invalidates_cached_grants(
     await register()
     assert "legacy:read" not in await operations()
     assert "tasks:list" in await operations()
+
+
+async def test_login_readiness_requires_writable_limiter(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from redis.asyncio import Redis
+    from redis.exceptions import ReadOnlyError
+
+    async def readonly(*args: object, **kwargs: object) -> None:
+        raise ReadOnlyError()
+
+    monkeypatch.setattr(Redis, "eval", readonly)
+    assert (await client.get("/ready/login")).status_code == 503
+    assert (await client.get("/ready")).status_code == 200

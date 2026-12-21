@@ -75,7 +75,6 @@ class RedisAccessState:
 
     async def login_ready(self) -> bool:
         try:
-            await self.client.get("access:readiness")
-            return True
-        except (RedisError, OSError):
+            return await self.reserve_login_attempt(b"readiness", "probe", 2, 5) == 0
+        except (RateLimiterUnavailable, OSError):
             return False
