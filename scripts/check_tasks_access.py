@@ -1,6 +1,7 @@
 """Сквозная проверка на свежем тестовом стенде Compose. Временно останавливает Access."""
 
 import json
+import os
 import secrets
 import subprocess
 from urllib.error import HTTPError
@@ -97,20 +98,35 @@ def main():
     download = TASKS + location + "/pdf"
     request(permissions + "/tasks:print", admin, method="PUT", status=204)
     assert request(download, author)[1] == pdf
+    request(permissions + "/tasks:list", admin, method="DELETE", status=204)
+    request(catalog, author, status=404)
+    request(issue, author, selection, key=key, status=404)
+    assert request(download, author)[1] == pdf
+    request(permissions + "/tasks:list", admin, method="PUT", status=204)
+    assert request(issue, author, selection, key=key, status=201) == (location, pdf)
     request(permissions + "/tasks:print", admin, method="DELETE", status=204)
     request(download, author, status=404)
     request(issue, author, selection, key=key, status=404)
 
     denied, unavailable = str(uuid4()), str(uuid4())
     request(issue, representative, selection, key=denied, status=404)
+    request(TASKS + "/ready")
     compose("pause", "access")
     try:
+        request(TASKS + "/live")
+        request(TASKS + "/ready", status=503)
         request(catalog, author, body, status=503)
         request(download, admin, status=503)
         request(issue, admin, selection, key=unavailable, status=503)
     finally:
         compose("unpause", "access")
     assert request(catalog, author) == [task]
+    request(TASKS + "/ready")
+    if os.getenv("CHECK_PRINT_BROWSER") == "1":
+        subprocess.run(
+            ["node", "check-recovery.mjs"], cwd="frontend/tasks-print",
+            input=password, text=True, check=True, timeout=90,
+        )
     for missing in (denied, unavailable):
         request(issue + "/" + missing, admin, status=404)
     print("Access + Tasks: OK")

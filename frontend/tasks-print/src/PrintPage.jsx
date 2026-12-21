@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ChevronDown, ChevronUp, Download, FileText, Layers, ListChecks, Printer, X } from 'lucide-react'
 import { useSearchParams } from 'react-router'
 import { api, downloadPdf } from './api.js'
-import { matchingTasks, useCatalog } from './catalog-data.js'
-import { MathText, TaskSearch } from './fields.jsx'
+import { useCatalog } from './catalog-data.js'
+import { MathText, Pages, TaskSearch } from './fields.jsx'
 
 const maxSheets = 100
 const bonuses = [['add_2', '+2'], ['add_3', '+3'], ['add_4', '+4'], ['multiply_2', '×2'], ['multiply_3', '×3'], ['multiply_4', '×4']]
@@ -13,9 +13,12 @@ const formats = {
 }
 
 function TaskPicker({ catalog, selected, setSelected }) {
-  const [search, setSearch] = useState('')
-  const visible = matchingTasks(catalog.tasks, search)
-  const byId = new Map(catalog.tasks.map((task) => [task.id, task]))
+  const { search, setSearch, tasks: visible } = catalog
+  const [labels, setLabels] = useState({})
+  useEffect(() => {
+    setLabels((current) => Object.fromEntries(selected.map((id) =>
+      [id, visible.find((task) => task.id === id)?.statement ?? current[id]])))
+  }, [selected, visible])
 
   function toggle(id) {
     setSelected((ids) => ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id])
@@ -48,12 +51,13 @@ function TaskPicker({ catalog, selected, setSelected }) {
           </label>
         </li>)}
       </ul>}
+      <Pages catalog={catalog} />
     {selected.length > 0 && <div className="selection">
       <h3>Порядок печати</h3>
       <ol>
         {selected.map((id, index) => <li key={id}>
           <span className="selection-number" aria-hidden="true">{index + 1}</span>
-          <span className="selected-task"><MathText>{byId.get(id)?.statement ?? 'Задача недоступна'}</MathText></span>
+          <span className="selected-task"><MathText>{labels[id] ?? id}</MathText></span>
           <div className="row-actions">
             <button type="button" className="icon-button" disabled={index === 0} title="Переместить выше" aria-label={'Переместить задачу ' + (index + 1) + ' выше'} onClick={() => move(index, -1)}><ChevronUp size={17} /></button>
             <button type="button" className="icon-button" disabled={index === selected.length - 1} title="Переместить ниже" aria-label={'Переместить задачу ' + (index + 1) + ' ниже'} onClick={() => move(index, 1)}><ChevronDown size={17} /></button>
@@ -105,25 +109,33 @@ function ReadySet({ id, onError }) {
   </section>
 }
 
-export function PrintPage({ canList, onError }) {
+function readIssue(key) {
+  try {
+    const issue = JSON.parse(sessionStorage.getItem(key))
+    if (issue?.id && Array.isArray(issue.body?.task_ids) && issue.body.task_ids.every((id) => typeof id === 'string')) return issue
+  } catch {
+    return null
+  }
+  return null
+}
+
+export function PrintPage({ canList, onError, account }) {
   const [params, setParams] = useSearchParams()
   const setId = params.get('set')
   const catalog = useCatalog(canList && !setId)
-  const [selected, setSelected] = useState([])
-  const [team, setTeam] = useState('')
-  const [format, setFormat] = useState('standard')
-  const [counts, setCounts] = useState({})
+  const storageKey = 'tasks-print:pending:' + account
+  const [pending, setPending] = useState(() => readIssue(storageKey))
+  const [selected, setSelected] = useState(pending?.body.task_ids ?? [])
+  const [team, setTeam] = useState(String(pending?.body.team_number ?? ''))
+  const [format, setFormat] = useState(pending?.body.format ?? 'standard')
+  const [counts, setCounts] = useState(pending?.body.bonus_counts ?? {})
   const [request, setRequest] = useState({})
-  const pendingIssue = useRef(null)
   const bonusTotal = format === 'standard' ? Object.values(counts).reduce((sum, count) => sum + Number(count), 0) : 0
   const sheetCount = selected.length * (format === 'domino' ? 2 : 1) + bonusTotal
   const validTeam = /^\d+$/.test(team) && Number.isSafeInteger(Number(team)) && Number(team) > 0
   const validCounts = format === 'domino' || Object.values(counts).every((count) => /^\d*$/.test(count) && Number.isSafeInteger(Number(count)))
-  const currentIds = new Set(catalog.tasks.map(({ id }) => id))
-  const hasMissingTasks = Boolean(!catalog.loading && !catalog.error && selected.some((id) => !currentIds.has(id)))
-
   const canSubmit = validTeam && validCounts && sheetCount <= maxSheets && selected.length > 0 &&
-    !hasMissingTasks && !catalog.loading && !catalog.error && !request.busy
+    !catalog.loading && !catalog.error && !request.busy
 
   async function submit(event) {
     event.preventDefault()
@@ -138,16 +150,23 @@ export function PrintPage({ canList, onError }) {
           Object.entries(counts).filter(([, value]) => Number(value) > 0).map(([code, value]) => [code, Number(value)]),
         ) }),
       }
-      const signature = JSON.stringify(body)
-      if (pendingIssue.current?.signature !== signature) {
-        pendingIssue.current = { signature, id: crypto.randomUUID() }
+      if (pending && JSON.stringify(pending.body) !== JSON.stringify(body)) {
+        throw new Error('Состав изменился. Для нового выпуска сначала сбросьте незавершённый запрос.')
       }
-      const { blob, setId: id } = await api.createPrintSet(body, pendingIssue.current.id)
+      const issue = pending ?? { body, id: crypto.randomUUID() }
+      try {
+        sessionStorage.setItem(storageKey, JSON.stringify(issue))
+      } catch {
+        throw new Error('Не удалось сохранить запрос в браузере. Выпуск не отправлен.')
+      }
+      setPending(issue)
+      const { blob, setId: id } = await api.createPrintSet(body, issue.id)
       downloadPdf(blob, team)
-      pendingIssue.current = null
+      if (!id) throw new Error('Не получен адрес комплекта. Повторите попытку.')
+      sessionStorage.removeItem(storageKey)
+      setPending(null)
       setRequest({})
-      if (id) setParams({ set: id })
-      else setRequest({ message: 'PDF скачан. Сервис не вернул адрес для повторной печати.' })
+      setParams({ set: id })
     } catch (error) {
       setRequest({ error })
       onError(error)
@@ -158,11 +177,20 @@ export function PrintPage({ canList, onError }) {
   if (setId) return <>
     <div className="page-heading">
       <div><h1>Комплект бланков</h1><p>При повторной печати QR-коды сохраняются.</p></div>
-      <button className="secondary" onClick={() => { pendingIssue.current = null; setSelected([]); setParams({}) }}>Новый комплект</button>
+      {canList && <button className="secondary" onClick={() => { if (!pending) setSelected([]); setParams({}) }}>Новый комплект</button>}
     </div>
     <ReadySet key={setId} id={setId} onError={onError} />
   </>
-  if (!canList) return <section className="panel notice"><h1>Страница не найдена</h1></section>
+  if (!canList) return <section className="panel notice">
+    <h1>Повторная печать</h1>
+    <form className="stack" onSubmit={(event) => {
+      event.preventDefault()
+      setParams({ set: event.currentTarget.elements.code.value.trim() })
+    }}>
+      <label>Код комплекта<input name="code" required pattern="[a-fA-F0-9\-]{36}" /></label>
+      <button className="primary">Открыть комплект</button>
+    </form>
+  </section>
 
   return <>
     <div className="page-heading"><div><h1>Печать бланков</h1><p>Соберите комплект для команды и скачайте PDF с QR-кодами.</p></div></div>
@@ -193,9 +221,15 @@ export function PrintPage({ canList, onError }) {
           <span>Бланков в комплекте</span><strong>{validCounts ? sheetCount : '—'}</strong>
         </div>
         {validCounts && sheetCount > maxSheets && <p className="error" role="alert">В комплекте может быть не более {maxSheets} бланков. Уменьшите число задач или бонусов.</p>}
-        {hasMissingTasks && <p className="error" role="alert">Уберите из комплекта задачи, которых больше нет в каталоге.</p>}
+        {pending && !request.busy && <div>
+          <p>Выпуск не подтверждён. Повторите запрос с тем же составом, чтобы сохранить QR-коды.</p>
+          <button type="button" className="secondary" onClick={() => {
+            sessionStorage.removeItem(storageKey)
+            setPending(null)
+            setRequest({})
+          }}>Сбросить незавершённый запрос</button>
+        </div>}
         {request.error && <p className="error" role="alert">{request.error.message}</p>}
-        {request.message && <p role="status">{request.message}</p>}
         <button className="primary" disabled={!canSubmit}>
           <Printer size={18} />{request.busy ? 'Готовим PDF…' : 'Сформировать PDF'}
         </button>

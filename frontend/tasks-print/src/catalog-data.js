@@ -4,35 +4,36 @@ import { api } from './api.js'
 export function useCatalog(enabled = true) {
   const [catalog, setCatalog] = useState({ tasks: [], loading: enabled })
   const [revision, setRevision] = useState(0)
+  const [search, setQuery] = useState('')
+  const [cursors, setCursors] = useState([])
+  const after = cursors.at(-1)
   const reload = useCallback(() => setRevision((value) => value + 1), [])
+
+  function setSearch(value) {
+    setCursors([])
+    setQuery(value)
+  }
 
   useEffect(() => {
     if (!enabled) return
     const request = new AbortController()
-    setCatalog((current) => ({ ...current, loading: true, error: undefined }))
-    api.tasks(request.signal).then(
-      (tasks) => { if (!request.signal.aborted) setCatalog({ tasks }) },
-      (error) => { if (!request.signal.aborted) setCatalog({ tasks: [], error }) },
-    )
-    return () => request.abort()
-  }, [enabled, revision])
+    setCatalog({ tasks: [], loading: true })
+    const timer = setTimeout(() => {
+      api.tasks(request.signal, search.trim(), after).then(
+        (tasks) => { if (!request.signal.aborted) setCatalog({ tasks: tasks.slice(0, 50), hasNext: tasks.length > 50 }) },
+        (error) => { if (!request.signal.aborted) setCatalog({ tasks: [], error }) },
+      )
+    }, search ? 180 : 0)
+    return () => {
+      clearTimeout(timer)
+      request.abort()
+    }
+  }, [enabled, revision, search, after])
 
-  function save(task) {
-    setCatalog((current) => ({
-      tasks: current.tasks.some(({ id }) => id === task.id)
-        ? current.tasks.map((item) => item.id === task.id ? task : item)
-        : [task, ...current.tasks],
-    }))
+  return {
+    ...catalog, reload, search, setSearch,
+    page: cursors.length + 1,
+    previous: after && (() => setCursors(cursors.slice(0, -1))),
+    next: catalog.hasNext && (() => setCursors([...cursors, catalog.tasks.at(-1).id])),
   }
-
-  function remove(taskId) {
-    setCatalog((current) => ({ tasks: current.tasks.filter(({ id }) => id !== taskId) }))
-  }
-
-  return { ...catalog, reload, save, remove }
-}
-
-export function matchingTasks(tasks, search) {
-  const query = search.trim().toLocaleLowerCase('ru')
-  return tasks.filter(({ statement, answer }) => [statement, answer].some((text) => text.toLocaleLowerCase('ru').includes(query)))
 }

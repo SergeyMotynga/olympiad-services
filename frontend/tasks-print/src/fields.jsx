@@ -43,3 +43,12 @@ export function Dialog({ children, label, onClose, busy }) {
     {children}
   </dialog>
 }
+
+export function Pages({ catalog }) {
+  if (catalog.loading || (!catalog.previous && !catalog.next)) return null
+  return <div className="panel-heading">
+    <button type="button" className="secondary" disabled={!catalog.previous} onClick={catalog.previous || undefined}>Назад</button>
+    <span>Страница {catalog.page}</span>
+    <button type="button" className="secondary" disabled={!catalog.next} onClick={catalog.next || undefined}>Далее</button>
+  </div>
+}
