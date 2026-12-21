@@ -66,6 +66,11 @@ def check_submissions(admin, representative, roles, task, request, compose):
     request(permissions + "/submissions:update", admin, method="DELETE", status=204)
     assert correct().status_code == 404
     request(permissions + "/submissions:update", admin, method="PUT", status=204)
+    request(permissions + "/submissions:list", admin, method="DELETE", status=204)
+    assert send(key).status_code == 404
+    assert send(str(uuid4())).status_code == 404
+    assert correct().status_code == 404
+    request(permissions + "/submissions:list", admin, method="PUT", status=204)
     for service in ("access", "tasks-print"):
         compose("pause", service)
         try:

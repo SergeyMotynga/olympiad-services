@@ -24,6 +24,7 @@ from olympiad_submissions.services.errors import Unavailable
 from olympiad_submissions.services.intake import Intake
 
 bearer = HTTPBearer(auto_error=False)
+WRITE_OPERATIONS = {"submissions:create", "submissions:update"}
 
 
 MAX_PHOTO = 8 * 1024 * 1024
@@ -63,6 +64,10 @@ class ProtectedRoute(APIRoute):
             author = await check(credentials.credentials, self.name)
             if author is None:
                 raise HTTPException(404)
+            if self.name in WRITE_OPERATIONS:
+                reader = await check(credentials.credentials, "submissions:list")
+                if reader != author:
+                    raise HTTPException(404)
             request.state.author = author
             request.state.token = credentials.credentials
             return await handle(request)

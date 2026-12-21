@@ -289,6 +289,29 @@ async def test_edit_by_another_user_after_deadline(client: AsyncClient) -> None:
         ).json() == []
 
 
+@pytest.mark.parametrize("operation", ["submissions:create", "submissions:update"])
+async def test_write_needs_list_even_on_retry(client: AsyncClient, operation: str) -> None:
+    await open_period(client)
+    qr, key = code(), uuid4()
+    receipt = await send(client, qr, key=key)
+    assert receipt.status_code == 201
+
+    async def limited(token: str, permission: str) -> UUID | None:
+        return ACTORS[token] if permission == operation else None
+
+    app.state.check = limited
+    if operation == "submissions:create":
+        assert (await send(client, qr, key=key)).status_code == 404
+        assert (await send(client, code())).status_code == 404
+    else:
+        result = await client.patch(
+            f"/submissions/{key}", headers=REP, data={"revision": "1", "team_number": "18"}
+        )
+        assert result.status_code == 404
+    app.state.check = access
+    assert (await client.get("/submissions", headers=REP)).json() == [receipt.json()]
+
+
 async def test_invalid_uploads_and_no_access(client: AsyncClient) -> None:
     await open_period(client)
     qr = code()
