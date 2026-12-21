@@ -51,3 +51,52 @@ test('представитель читает QR, отправляет бону�
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
   expect(rows).toHaveLength(1)
 })
+
+test('повреждённый код, три оригинала и проверка запасного экземпляра', async ({ page }) => {
+  const account_id = randomUUID()
+  const qr = JSON.stringify({ version: 1, set_id: randomUUID(), sheet_id: randomUUID(),
+    format: 'standard', team_number: 14, task_id: randomUUID() })
+  const image = await QRCode.toBuffer(qr, { scale: 8 })
+  let sent = 0
+  await page.route('**/tasks-print/api/**', async route => {
+    const req = route.request()
+    const { pathname } = new URL(req.url())
+    if (pathname.endsWith('/auth/me')) return route.fulfill({ json: {
+      login: 'user', account_id, operations: ['submissions:list', 'submissions:create'],
+    } })
+    if (pathname.endsWith('/periods/current')) return route.fulfill({ json: { active: true, deadline: new Date(Date.now() + 60000) } })
+    if (pathname.endsWith('/teams/14/sheets')) return route.fulfill({ json: [{ qr, task_number: 4 }] })
+    if (pathname.endsWith('/lookup')) {
+      expect(req.postDataJSON()).toEqual({ qr })
+      return route.fulfill({ json: { accepted: true } })
+    }
+    if (req.method() === 'POST') {
+      sent++
+      expect(req.postDataBuffer().toString()).toContain('name="manual"\r\n\r\ntrue')
+      expect(req.postDataBuffer().toString()).toContain(qr)
+      return route.fulfill({ json: { team_number: 14, status: 'accepted' }, status: 201 })
+    }
+    return route.fulfill({ json: [] })
+  })
+  await page.goto('./')
+  await page.getByText('Принять ответ').click()
+  const file = page.locator('input[type=file]').last()
+  const blank = await page.locator('h1').screenshot()
+  for (let n = 1; n <= 4; n++) {
+    await file.setInputFiles({ name: n + '.png', mimeType: 'image/png', buffer: blank })
+    await expect(page.getByText('Ввести вручную')).toBeEnabled()
+  }
+  await page.getByText('Оригиналы на устройстве (3 из 3)').click()
+  await expect(page.getByText(/1\.png/)).toHaveCount(0)
+  await expect(page.getByText(/4\.png/)).toBeVisible()
+  await page.getByText('Ввести вручную').click()
+  await page.getByLabel('Команда на бумаге').fill('14')
+  await page.getByText('Найти бланки').click()
+  await page.getByLabel('Задача или бонус').selectOption({ index: 1 })
+  await page.getByText('Отправить бланк').click()
+  await expect(page.getByRole('status')).toContainText('Бланк принят')
+  await page.getByText('Проверить сдачу').click()
+  await file.setInputFiles({ name: 'copy.png', mimeType: 'image/png', buffer: image })
+  await expect(page.getByText('Бланк уже принят')).toBeVisible()
+  expect(sent).toBe(1)
+})

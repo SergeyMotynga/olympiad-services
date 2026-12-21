@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Camera, Clock3, History, RefreshCw } from 'lucide-react'
 import { api } from './api.js'
-import { SubmissionDialog, bonusLabel } from './SubmissionDialog.jsx'
+import { bonusLabel } from './ManualSheet.jsx'
+import { SubmissionDialog } from './SubmissionDialog.jsx'
 import './intake.css'
 
 function date(value) {
@@ -66,6 +67,7 @@ function Item({ row, account, canEdit, onSelect }) {
   return <li className="sheet-row">
     <div>
       <strong>Команда {row.team_number} · {row.task_number ? 'Задача №' + row.task_number : 'Без номера'}</strong>
+      {row.manual && <span className="count">Вручную</span>}
       {row.bonus && <span className="count"> {bonusLabel(row.bonus)}</span>}
       {row.attempt_number && <span> · Попытка {row.attempt_number}</span>}
       <p className="muted small">{date(row.received_at)} · {actor(row.author_id)}</p>
@@ -87,6 +89,7 @@ export function Intake({ account, operations, onError }) {
   const [query, setQuery] = useState('')
   const [offset, setOffset] = useState(0)
   const [version, setVersion] = useState(0)
+  const [stats, setStats] = useState(null)
   const [modal, setModal] = useState(null)
   const [result, setResult] = useState(null)
   const [error, setError] = useState('')
@@ -96,6 +99,7 @@ export function Intake({ account, operations, onError }) {
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
+    setStats(null)
     setLoading(true)
     setError('')
     const params = new URLSearchParams(query)
@@ -130,10 +134,13 @@ export function Intake({ account, operations, onError }) {
   return <>
     <div className="page-heading">
       <h1>Приём бланков</h1>
+      <div className="sheet-actions">
+      <button className="secondary" onClick={() => setModal({ editable: true, lookup: true })}>Проверить сдачу</button>
       {operations.has('submissions:create') && <button className="primary" disabled={!period || !period.active}
         onClick={() => { setResult(null); setModal({ editable: true }) }}>
         <Camera size={19} />Принять ответ
       </button>}
+      </div>
     </div>
     {period !== undefined && <Period period={period} canOpen={operations.has('submissions:open')}
       onOpen={value => { setPeriod(value); refresh() }} onError={onError} />}
@@ -156,6 +163,16 @@ export function Intake({ account, operations, onError }) {
         <button className="secondary" disabled={rows.length < 50} onClick={() => setOffset(offset + 50)}>Далее</button>
       </div>}
     </section>
-    {modal && <SubmissionDialog {...modal} onDone={finish} onError={onError} onClose={() => setModal(null)} />}
+    <section className="panel notice attempts">
+      <button className="secondary" onClick={async () => {
+        if (stats) return setStats(null)
+        try { setStats(await api.stats()) } catch (failure) { setError(failure.message); onError(failure) }
+      }}>Попытки по задачам</button>
+      {stats && (stats.length ? <table>
+        <thead><tr><th>Задача · ID</th><th>Принято за период</th></tr></thead>
+        <tbody>{stats.map(row => <tr key={row.task_id}><td>{row.task_id}</td><td>{row.attempts}</td></tr>)}</tbody>
+      </table> : <p>Принятых попыток пока нет.</p>)}
+    </section>
+    {modal && <SubmissionDialog account={account} {...modal} onDone={finish} onError={onError} onClose={() => setModal(null)} />}
   </>
 }

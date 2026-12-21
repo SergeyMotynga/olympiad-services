@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { Camera, ImagePlus, X } from 'lucide-react'
 import { api } from './api.js'
-import { scan } from './scan.js'
+import { scan, originals } from './scan.js'
+import { ManualSheet, bonusLabel } from './ManualSheet.jsx'
 
-export function bonusLabel(code) {
-  return (code.startsWith('add_') ? '+' : '×') + code.at(-1)
-}
-
-export function SubmissionDialog({ entry, editable, onClose, onDone, onError }) {
+export function SubmissionDialog({ entry, editable, account, lookup, onClose, onDone, onError }) {
+  const [recent, setRecent] = useState([])
+  const [warning, setWarning] = useState('')
+  const [checked, setChecked] = useState('')
+  const [manual, setManual] = useState(false)
+  useEffect(() => {
+    if (editable && !lookup) originals(account.account_id).then(setRecent).catch(() => setWarning('Хранилище оригиналов недоступно.'))
+  }, [account.account_id, editable, lookup])
   const dialog = useRef(null)
   const camera = useRef(null)
   const upload = useRef(null)
@@ -19,7 +23,7 @@ export function SubmissionDialog({ entry, editable, onClose, onDone, onError }) 
   const [busy, setBusy] = useState('')
   const [invalid, setInvalid] = useState(false)
   const sheet = picked?.sheet ?? entry
-  const heading = !entry ? 'Новый бланк' : editable ? 'Исправить бланк' : 'Фото бланка'
+  const heading = lookup ? 'Проверить сдачу' : !entry ? 'Новый бланк' : editable ? 'Исправить бланк' : 'Фото бланка'
 
   useEffect(() => {
     const node = dialog.current
@@ -46,12 +50,17 @@ export function SubmissionDialog({ entry, editable, onClose, onDone, onError }) 
       controller.abort()
       if (url) URL.revokeObjectURL(url)
     }
-  }, [entry, picked])
+  }, [entry, picked?.file])
 
   async function choose(event) {
     const file = event.target.files[0]
     event.target.value = ''
-    if (!file) return
+    if (file) await processFile(file, true)
+  }
+
+  async function processFile(file, remember) {
+    setManual(false)
+    setChecked('')
     setBusy('Читаем QR…')
     setError('')
     setInvalid(true)
@@ -59,7 +68,23 @@ export function SubmissionDialog({ entry, editable, onClose, onDone, onError }) 
     setPreview('')
     try {
       const result = await scan(file)
+      if (!lookup && remember) {
+        try {
+          setRecent(await originals(account.account_id, file))
+        } catch {
+          setWarning('Не удалось сохранить оригинал на устройстве.')
+        }
+      }
       setPicked(result)
+      if (!result.qr) {
+        setError('QR не читается. Снимите бланк ещё раз.' )
+        return
+      }
+      if (lookup) {
+        const response = await api.lookup(result.qr)
+        setChecked(response.accepted ? 'Бланк уже принят' : 'В этом периоде бланк не принят')
+        return
+      }
       setTeam(result.sheet.team_number)
       setNumber('')
       setInvalid(false)
@@ -72,11 +97,12 @@ export function SubmissionDialog({ entry, editable, onClose, onDone, onError }) 
 
   async function save(event) {
     event.preventDefault()
-    if (invalid || busy || (!entry && !picked)) return
+    if (lookup || invalid || busy || (!entry && !picked)) return
     const body = new FormData()
     if (picked) {
       body.set('photo', picked.file)
       body.set('qr', picked.qr)
+      if (picked.manual) body.set('manual', 'true')
     }
     if (sheet.bonus) body.set('task_number', number)
     if (entry) {
@@ -112,7 +138,26 @@ export function SubmissionDialog({ entry, editable, onClose, onDone, onError }) 
           <button type="button" className="secondary" onClick={() => camera.current.click()}><Camera size={18} />Снять фото</button>
           <button type="button" className="secondary" onClick={() => upload.current.click()}><ImagePlus size={18} />Выбрать файл</button>
         </div>
-        <p className="muted small">Один бланк с QR в кадре. JPEG или PNG до 8 МБ и 16 Мп.</p>
+        <p className="muted small">Один бланк в кадре. JPEG или PNG до 24 МБ. После сжатия до 8 МБ.</p>
+        {picked && !picked.qr && !lookup && (manual
+          ? <ManualSheet onPick={({ qr, task_number }) => {
+            const selected = JSON.parse(qr)
+            setPicked({ ...picked, qr, sheet: selected, manual: true })
+            setTeam(selected.team_number)
+            setNumber(task_number ?? '')
+            setInvalid(false)
+            setError('')
+          }} />
+          : <button type="button" className="secondary" onClick={() => setManual(true)}>Ввести вручную</button>)}
+        {!lookup && recent.length > 0 && <details>
+          <summary>Оригиналы на устройстве ({recent.length} из 3)</summary>
+          <div className="stack">
+            {recent.map((file, i) => <button key={i} type="button" className="secondary" onClick={() => processFile(file, false)}>
+              {i + 1}. {file.name} · {new Date(file.lastModified).toLocaleTimeString('ru-RU')}
+            </button>)}
+            <button type="button" className="secondary" onClick={() => originals(account.account_id, null).then(setRecent).catch(() => setWarning('Не удалось очистить хранилище.'))}>Удалить оригиналы</button>
+          </div>
+        </details>}
         {sheet && !invalid && <>
           {entry ? <label>Номер команды<input type="number" min="1" value={team} required onChange={event => setTeam(event.target.value)} /></label>
             : <strong>Команда {team}</strong>}
@@ -121,12 +166,14 @@ export function SubmissionDialog({ entry, editable, onClose, onDone, onError }) 
               setNumber(event.target.value)
               if (picked) setPicked({ ...picked, key: crypto.randomUUID() })
             }} /></label>
-            : <p>{!picked && entry ? 'Задача №' + entry.task_number : 'Задача определится по QR'}{sheet.attempt_number && ' · Попытка ' + sheet.attempt_number}</p>}
+            : <p>{picked?.manual ? 'Введено вручную · Задача №' + number : !picked && entry ? 'Задача №' + entry.task_number : 'Задача определится по QR'}{sheet.attempt_number && ' · Попытка ' + sheet.attempt_number}</p>}
         </>}
       </fieldset>}
       {busy && <p role="status">{busy}</p>}
       {error && <p role="alert" className="error">{error}</p>}
-      {editable && <button className="primary" disabled={!!busy || invalid || (!picked && !entry)}>{entry ? 'Сохранить исправление' : 'Отправить бланк'}</button>}
+      {warning && <p role="status">{warning}</p>}
+      {checked && <p role="status" className="summary">{checked}</p>}
+      {editable && !lookup && <button className="primary" disabled={!!busy || invalid || (!picked && !entry)}>{entry ? 'Сохранить исправление' : 'Отправить бланк'}</button>}
     </form>
   </dialog>
 }

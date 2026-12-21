@@ -30,3 +30,9 @@ dialog input[hidden] { display: none; }
   .period, .sheet-row, .intake-filters { padding: 14px; }
   .period-form button { flex: auto; }
 }
+dialog select { max-width: 100%; display: block; padding: 10px 6px; border: 1px solid var(--slate-300); border-radius: var(--radius); min-height: 44px; font: inherit; }
+dialog summary { cursor: pointer; padding: 10px 0; color: var(--accent); }
+dialog .stack { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.attempts { margin-top: 16px; }
+.attempts table { width: 100%; text-align: left; font-size: .88rem; overflow-wrap: anywhere; }
+.attempts td { border-top: 1px solid var(--line); padding-block: 6px; }

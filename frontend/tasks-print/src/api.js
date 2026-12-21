@@ -61,6 +61,9 @@ async function request(path, { method = 'GET', body, signal, pdf = false, image 
 }
 
 export const api = {
+  choices: (team, offset) => request('/print-sets/teams/' + encodeURIComponent(team) + '/sheets?offset=' + offset),
+  lookup: (qr) => request('/intake/submissions/lookup', { method: 'POST', body: { qr } }),
+  stats: () => request('/intake/submissions/stats'),
   period: (signal) => request('/intake/periods/current', { signal }),
   openPeriod: (deadline) => request('/intake/periods', { method: 'POST', body: { deadline } }),
   submissions: (query, signal) => request('/intake/submissions?' + query, { signal }),
