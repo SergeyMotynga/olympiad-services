@@ -34,3 +34,8 @@ class ResolveRequest(BaseModel):
 
 class SheetTasks(BaseModel):
     tasks: list[NumberedTask]
+
+
+class ManualChoice(BaseModel):
+    qr: str
+    task_number: int | None

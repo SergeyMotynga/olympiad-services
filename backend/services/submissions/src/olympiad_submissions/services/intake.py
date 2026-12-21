@@ -41,8 +41,10 @@ class Intake:
     async def current(self) -> Period | None:
         return await self.store.current(self.at)
 
-    async def submit(self, key: UUID, photo: bytes, qr: str, task_number: int | None) -> Submission:
-        sheet, media_type = await to_thread(verify_photo, photo, qr)
+    async def submit(
+        self, key: UUID, photo: bytes, qr: str, task_number: int | None, manual: bool = False
+    ) -> Submission:
+        sheet, media_type = await to_thread(verify_photo, photo, qr, manual)
         tasks = await self.resolve(self.token, sheet.set_id, qr)
         number = select_task(sheet, tasks, task_number)
         async with self.db.begin():
@@ -50,7 +52,7 @@ class Intake:
             if period is None:
                 raise Conflict("Приём ещё не открыт.")
             await self.store.lock_period(period.id)
-            fingerprint = sha256(photo + f":{task_number}".encode()).digest()
+            fingerprint = sha256(photo + f":{task_number}:{manual}:{qr}".encode()).digest()
             previous = await self.db.get(Submission, key)
             if previous:
                 if previous.author_id != self.author or previous.fingerprint != fingerprint:
@@ -65,6 +67,7 @@ class Intake:
                 team_number=sheet.team_number,
                 sheet_id=sheet.sheet_id,
                 qr=qr,
+                manual=manual,
                 photo=photo,
                 media_type=media_type,
                 task_number=number,
@@ -83,7 +86,7 @@ class Intake:
         return await self.store.photo(id)
 
     async def decide(self, entry: Submission, period: Period) -> None:
-        if await self.store.accepted(entry):
+        if await self.store.accepted(entry.period_id, entry.sheet_id, entry.id):
             raise Conflict("Бланк уже принят. Исправьте его в истории.")
         if entry.received_at >= period.deadline:
             entry.reason = "Время приёма истекло."
@@ -94,6 +97,17 @@ class Intake:
         else:
             entry.reason = None
 
+    async def lookup(self, qr: str) -> bool:
+        from pydantic import ValidationError
+
+        try:
+            sheet = Sheet.model_validate_json(qr)
+        except ValidationError as exc:
+            raise Invalid("Некорректный QR.") from exc
+        await self.resolve(self.token, sheet.set_id, qr)
+        period = await self.current()
+        return period is not None and await self.store.accepted(period.id, sheet.sheet_id)
+
     async def correct(
         self,
         id: UUID,
@@ -102,6 +116,7 @@ class Intake:
         task_number: int | None,
         photo: bytes | None,
         qr: str | None,
+        manual: bool = False,
     ) -> Submission | None:
         if (photo is None) != (qr is None):
             raise Invalid("Для замены нужны фото и QR.")
@@ -114,7 +129,7 @@ class Intake:
             period_id = original.period_id
             previous_qr = original.qr
         if photo is not None and qr is not None:
-            sheet, media_type = await to_thread(verify_photo, photo, qr)
+            sheet, media_type = await to_thread(verify_photo, photo, qr, manual)
         else:
             sheet = Sheet.model_validate_json(previous_qr)
         tasks = await self.resolve(self.token, sheet.set_id, qr or previous_qr)
@@ -127,6 +142,7 @@ class Intake:
                 entry.photo = photo
                 entry.media_type = media_type
                 entry.qr = qr
+                entry.manual = manual
                 entry.sheet_id = sheet.sheet_id
                 entry.bonus = sheet.bonus
                 entry.attempt_number = sheet.attempt_number

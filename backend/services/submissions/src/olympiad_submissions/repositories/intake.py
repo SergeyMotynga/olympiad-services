@@ -62,12 +62,12 @@ class IntakeRepository:
         )
         return await self.db.scalar(query.limit(1)) is not None
 
-    async def accepted(self, row: Submission) -> bool:
+    async def accepted(self, period_id: UUID, sheet_id: UUID, exclude: UUID | None = None) -> bool:
         query = select(Submission.id).where(
-            Submission.period_id == row.period_id,
-            Submission.sheet_id == row.sheet_id,
+            Submission.period_id == period_id,
+            Submission.sheet_id == sheet_id,
             Submission.reason.is_(None),
-            Submission.id != row.id,
+            Submission.id != exclude,
         )
         return await self.db.scalar(query) is not None
 
@@ -109,6 +109,7 @@ class Submission(Base):
     fingerprint: Mapped[bytes]
     team_number: Mapped[int] = mapped_column(BigInteger)
     sheet_id: Mapped[UUID]
+    manual: Mapped[bool]
     qr: Mapped[str]
     photo: Mapped[bytes] = mapped_column(deferred=True)
     media_type: Mapped[str]

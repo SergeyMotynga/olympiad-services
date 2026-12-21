@@ -15,7 +15,7 @@ from fastapi import (
 )
 from fastapi.routing import APIRoute
 from fastapi.security import HTTPBearer
-from pydantic import AwareDatetime, BaseModel
+from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from olympiad_submissions.api.access import registry
@@ -120,6 +120,7 @@ class Entry(BaseModel):
     team_number: int
     task_number: int | None
     task_id: UUID | None
+    manual: bool
     bonus: str | None
     attempt_number: int | None
     status: str
@@ -136,9 +137,10 @@ async def submit(
     photo: UploadFile,
     qr: Annotated[str, Form(max_length=1024)],
     idempotency_key: Annotated[UUID, Header()],
+    manual: Annotated[bool, Form()] = False,
     task_number: Annotated[int | None, Form(gt=0, le=100)] = None,
 ) -> Entry:
-    row = await service.submit(idempotency_key, await read_photo(photo), qr, task_number)
+    row = await service.submit(idempotency_key, await read_photo(photo), qr, task_number, manual)
     return Entry.model_validate(row, from_attributes=True)
 
 
@@ -175,12 +177,28 @@ async def correct(
     revision: Annotated[int, Form(gt=0)],
     photo: UploadFile | None = None,
     qr: Annotated[str | None, Form(max_length=1024)] = None,
+    manual: Annotated[bool, Form()] = False,
     task_number: Annotated[int | None, Form(gt=0, le=100)] = None,
     team_number: Annotated[int | None, Form(gt=0, le=2**63 - 1)] = None,
 ) -> Entry:
     row = await service.correct(
-        id, revision, team_number, task_number, await read_photo(photo) if photo else None, qr
+        id,
+        revision,
+        team_number,
+        task_number,
+        await read_photo(photo) if photo else None,
+        qr,
+        manual,
     )
     if not row:
         raise HTTPException(404)
     return Entry.model_validate(row, from_attributes=True)
+
+
+class Lookup(BaseModel):
+    qr: str = Field(max_length=1024)
+
+
+@router.post("/submissions/lookup", name="submissions:list")
+async def lookup(body: Lookup, service: Service) -> dict[str, bool]:
+    return {"accepted": await service.lookup(body.qr)}

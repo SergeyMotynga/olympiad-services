@@ -331,3 +331,21 @@ async def test_resolve_issued_qr_without_print_permission(client: AsyncClient) -
         assert (
             await client.post(url, headers=representative, json={"qr": changed})
         ).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_manual_choices_only_include_requested_team(client: AsyncClient) -> None:
+    tasks = await create_tasks(client, 1)
+    for team in (12, 13):
+        issued = await client.post(
+            "/print-sets",
+            headers=ADMIN,
+            json={"team_number": team, "task_ids": tasks, "format": "domino"},
+        )
+    url = "/print-sets/teams/13/sheets"
+    assert (await client.get(url, headers=AUTHOR)).status_code == 404
+    response = await client.get(url, headers={"Authorization": "Bearer representative"})
+    assert response.status_code == 200
+    [page] = decode_pdf(issued.content)
+    assert sorted(x["qr"] for x in response.json()) == sorted(page)
+    assert [x["task_number"] for x in response.json()] == [1, 1]

@@ -182,3 +182,8 @@ class PrintService:
             bonus=bonus,
             qr_data=dumps(payload, separators=(",", ":")),
         )
+
+    async def choices(self, token: str, team: int, offset: int) -> list[tuple[str, int | None]]:
+        await self.authorization.require(token, RESOLVE_SHEET)
+        async with self.transaction():
+            return await self.print_sets.choices(team, offset)

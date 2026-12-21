@@ -23,7 +23,7 @@ class Sheet(BaseModel):
     )
 
 
-def verify_photo(photo: bytes, qr: str) -> tuple[Sheet, str]:
+def verify_photo(photo: bytes, qr: str, manual: bool = False) -> tuple[Sheet, str]:
     try:
         sheet = Sheet.model_validate_json(qr)
         with Image.open(BytesIO(photo), formats=["JPEG", "PNG"]) as image:
@@ -43,6 +43,8 @@ def verify_photo(photo: bytes, qr: str) -> tuple[Sheet, str]:
         RuntimeError,
     ) as exc:
         raise Invalid("Не удалось прочитать фото или QR.") from exc
+    if manual and not codes:
+        return sheet, media_type
     if len(codes) != 1 or codes[0].text != qr:
         raise Invalid("На фото должен быть один QR, совпадающий с отправленным.")
     return sheet, media_type

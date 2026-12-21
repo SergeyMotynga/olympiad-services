@@ -246,3 +246,29 @@ async def test_invalid_uploads_and_no_access(client: AsyncClient) -> None:
     ).status_code == 404
     app.state.check = None
     assert (await client.post("/submissions", headers=REP)).status_code == 503
+
+
+async def test_damaged_and_spare_copy(client: AsyncClient) -> None:
+    from io import BytesIO
+
+    from PIL import Image
+
+    await open_period(client)
+    qr = code()
+
+    async def lookup() -> Response:
+        return await client.post("/submissions/lookup", headers=REP, json={"qr": qr})
+
+    assert (await lookup()).json() == {"accepted": False}
+    raw = BytesIO()
+    Image.new("RGB", (200, 100), "white").save(raw, format="JPEG")
+    result = await client.post(
+        "/submissions",
+        headers={**REP, "Idempotency-Key": str(uuid4())},
+        data={"manual": "true", "qr": qr, "task_number": "1"},
+        files={"photo": ("damaged.jpg", raw.getvalue())},
+    )
+    assert result.status_code == 201
+    assert result.json()["manual"]
+    assert (await lookup()).json() == {"accepted": True}
+    assert (await send(client, qr)).status_code == 409

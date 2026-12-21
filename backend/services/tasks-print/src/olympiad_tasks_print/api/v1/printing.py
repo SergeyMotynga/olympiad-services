@@ -1,13 +1,14 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Header, Response
+from fastapi import APIRouter, Header, Path, Query, Response
 
 from olympiad_tasks_print.api.deps import Printing, Token
 from olympiad_tasks_print.api.routes import ProtectedTaskRoute
 from olympiad_tasks_print.domain.operations import PRINT_SHEETS, RESOLVE_SHEET, registry
 from olympiad_tasks_print.dto.printing import PrintSelection, PrintSetRecord
 from olympiad_tasks_print.schemas.printing import (
+    ManualChoice,
     NumberedTask,
     PrintSetRequest,
     PrintSetResponse,
@@ -75,3 +76,16 @@ async def reprint_set(set_id: UUID, token: Token, printing: Printing) -> PDFResp
     return PDFResponse(
         pdf, headers={"Content-Disposition": f'attachment; filename="sheets-{set_id}.pdf"'}
     )
+
+
+@router.get("/teams/{team}/sheets", name=RESOLVE_SHEET)
+async def choices(
+    team: Annotated[int, Path(gt=0, le=2**63 - 1)],
+    token: Token,
+    printing: Printing,
+    offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
+) -> list[ManualChoice]:
+    return [
+        ManualChoice(qr=qr, task_number=number)
+        for qr, number in await printing.choices(token, team, offset)
+    ]
