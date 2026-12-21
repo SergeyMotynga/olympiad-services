@@ -5,7 +5,7 @@ from json import dumps
 from uuid import UUID, uuid4
 
 from olympiad_tasks_print.domain.formats import MAX_SHEETS, BonusCode, PrintFormat
-from olympiad_tasks_print.domain.operations import PRINT_SHEETS
+from olympiad_tasks_print.domain.operations import PRINT_SHEETS, RESOLVE_SHEET
 from olympiad_tasks_print.dto.printing import PrintSelection, PrintSetRecord, PrintSheetRecord
 from olympiad_tasks_print.exceptions.tasks import (
     InvalidPrintSelection,
@@ -116,6 +116,13 @@ class PrintService:
                 for _ in range(selection.bonus_counts.get(bonus, 0))
             )
         return PrintSetRecord(set_id, selection.team_number, selection.format, tuple(sheets))
+
+    async def resolve(self, token: str, set_id: UUID, qr: str) -> PrintSetRecord:
+        await self.authorization.require(token, RESOLVE_SHEET)
+        record = await self._stored_print_set(set_id)
+        if not any(sheet.qr_data == qr for sheet in record.sheets):
+            raise PrintSetNotFound()
+        return record
 
     async def get(self, token: str, set_id: UUID) -> PrintSetRecord:
         await self.authorization.require(token, PRINT_SHEETS)

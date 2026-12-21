@@ -40,6 +40,8 @@ async def check_access(token: str, operation: str) -> UUID | None:
     """Имитирует внешний сервис доступа с актуальной матрицей ролей."""
     if token == "unavailable":
         raise AccessUnavailable()
+    if token == "representative" and operation == "submissions:list":
+        return SECOND_AUTHOR
     if token == "admin":
         return TEST_ADMIN
     if operation in {"tasks:list", "tasks:create", "tasks:update"}:

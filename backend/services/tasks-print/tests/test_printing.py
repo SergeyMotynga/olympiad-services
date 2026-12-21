@@ -302,3 +302,32 @@ async def test_slow_retry_keeps_issued_set_after_task_deletion(
     retry = await wait_for(pending, 10)
     assert retry.status_code == 201
     assert retry.content == issued.content
+
+
+@pytest.mark.asyncio
+async def test_resolve_issued_qr_without_print_permission(client: AsyncClient) -> None:
+    [task] = await create_tasks(client, 1)
+    issued = await client.post(
+        "/print-sets",
+        headers=ADMIN,
+        json={
+            "team_number": 12,
+            "format": "standard",
+            "task_ids": [task],
+            "bonus_counts": {"add_2": 1},
+        },
+    )
+    path = issued.headers["location"]
+    [codes] = decode_pdf(issued.content)
+    representative = {"Authorization": "Bearer representative"}
+    assert (await client.get(path, headers=representative)).status_code == 404
+    for code in codes:
+        url = path + "/resolve"
+        result = await client.post(url, headers=representative, json={"qr": code})
+        assert result.status_code == 200
+        assert result.json() == {"tasks": [{"number": 1, "task_id": task}]}
+        assert (await client.post(url, headers=AUTHOR, json={"qr": code})).status_code == 404
+        changed = code.replace('"team_number":12', '"team_number":13')
+        assert (
+            await client.post(url, headers=representative, json={"qr": changed})
+        ).status_code == 404
