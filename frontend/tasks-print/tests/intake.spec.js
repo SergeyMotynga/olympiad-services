@@ -100,3 +100,55 @@ test('повреждённый код, три оригинала и провер
   await expect(page.getByText('Бланк уже принят')).toBeVisible()
   expect(sent).toBe(1)
 })
+
+test('администратор задаёт срок один раз', async ({ page }) => {
+  let period = null
+  await page.route('**/tasks-print/api/**', async route => {
+    const req = route.request()
+    const { pathname } = new URL(req.url())
+    if (pathname.endsWith('/auth/me')) return route.fulfill({ json: {
+      login: 'admin', account_id: randomUUID(), operations: ['submissions:list', 'submissions:open'],
+    } })
+    if (pathname.endsWith('/periods/current')) return route.fulfill({ json: period })
+    if (pathname.endsWith('/periods') && req.method() === 'POST') {
+      period = { deadline: req.postDataJSON().deadline, active: true }
+      return route.fulfill({ json: period, status: 201 })
+    }
+    return route.fulfill({ json: [] })
+  })
+  await page.goto('./')
+  await page.getByLabel('Окончание по местному времени').fill('2031-02-02T15:00')
+  await page.getByText('Открыть приём').click()
+  await expect(page.getByText('Приём открыт')).toBeVisible()
+  await expect(page.getByText('Открыть приём')).toHaveCount(0)
+  await expect(page.getByText('Закрыть приём')).toHaveCount(0)
+})
+
+test('сжатая фотография сохраняет исходный QR', async ({ page }) => {
+  const qr = JSON.stringify({ version: 1, set_id: randomUUID(), sheet_id: randomUUID(),
+    format: 'standard', team_number: 14, task_id: randomUUID() })
+  const image = await QRCode.toDataURL(qr, { scale: 12 })
+  await page.route('**/tasks-print/api/auth/me', route => route.fulfill({ status: 401, json: {} }))
+  await page.goto('./')
+  const result = await page.evaluate(async url => {
+    const { scan } = await import('/tasks-print/src/scan.js')
+    const canvas = document.createElement('canvas')
+    canvas.width = 3000
+    canvas.height = 2000
+    const ctx = canvas.getContext('2d')
+    const gradient = ctx.createLinearGradient(0, 0, 2500, 1700)
+    gradient.addColorStop(0, '#fdecd7')
+    gradient.addColorStop(1, '#bbb9af')
+    ctx.fillStyle = gradient
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    const photo = new Image()
+    photo.src = url
+    await photo.decode()
+    ctx.drawImage(photo, 200, 200)
+    const original = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'))
+    const compressed = await scan(original)
+    const readBack = await scan(compressed.file)
+    return { qr: readBack.qr, smaller: compressed.file.size < original.size }
+  }, image)
+  expect(result).toEqual({ qr, smaller: true })
+})
