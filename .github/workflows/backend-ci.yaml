@@ -65,6 +65,7 @@ jobs:
           export CABINET_TEST_PASSWORD="$(openssl rand -hex 24)"
           printf '%s\n' "$CABINET_TEST_PASSWORD" | docker compose exec -T access \
             python -m olympiad_access.bootstrap --login test.admin --password-stdin
+          python3 scripts/check_login_readiness.py
           python3 frontend/tests/cabinet_pages.py
           cd frontend
           npm ci

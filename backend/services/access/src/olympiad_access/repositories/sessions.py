@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import String, func, or_, select, type_coerce, update
+from sqlalchemy import String, delete, func, or_, select, type_coerce, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import ColumnElement
@@ -108,3 +108,16 @@ class SessionRepository:
             row[4],
             tuple(sorted(row[5] or ())) if include_operations else None,
         )
+
+    async def purge(self, before: datetime, limit: int) -> int:
+        expired = (
+            select(Session.id)
+            .where(Session.expires_at <= before)
+            .order_by(Session.expires_at, Session.id)
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+        deleted = await self.db.scalars(
+            delete(Session).where(Session.id.in_(expired)).returning(Session.id)
+        )
+        return len(deleted.all())

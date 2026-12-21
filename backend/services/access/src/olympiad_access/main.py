@@ -21,6 +21,7 @@ from olympiad_access.api.router import api_router
 from olympiad_access.core.config import AccessSettings
 from olympiad_access.domain.permissions import registry
 from olympiad_access.repositories.redis_state import RedisAccessState
+from olympiad_access.services.maintenance import cleaning_sessions
 from olympiad_access.wiring import build_registration
 from olympiad_runtime.app import create_app, lifespan
 
@@ -80,6 +81,7 @@ async def access_lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine: AsyncEngine = app.state.database
         async with (
             registering_catalog(engine),
+            cleaning_sessions(engine),
             Redis.from_url(
                 settings.access_redis_url.get_secret_value(),
                 decode_responses=True,

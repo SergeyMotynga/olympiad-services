@@ -72,3 +72,10 @@ class RedisAccessState:
             )
         except RedisError:
             return
+
+    async def login_ready(self) -> bool:
+        try:
+            await self.client.get("access:readiness")
+            return True
+        except (RedisError, OSError):
+            return False

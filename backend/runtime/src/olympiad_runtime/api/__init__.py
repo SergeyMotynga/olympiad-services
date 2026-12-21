@@ -16,3 +16,8 @@ async def readiness(request: Request) -> JSONResponse:
     if not await is_database_ready(database):
         return JSONResponse({"status": "not_ready"}, status_code=503)
     return JSONResponse({"status": "ready"})
+
+
+@readiness_router.get("/live")
+async def liveness() -> dict[str, str]:
+    return {"status": "alive"}

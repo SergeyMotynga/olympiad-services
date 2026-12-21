@@ -80,3 +80,8 @@ class RolePermission(Base):
 
     role_id: Mapped[int] = mapped_column(ForeignKey("roles.id"), primary_key=True)
     permission_code: Mapped[str] = mapped_column(ForeignKey("permissions.code"), primary_key=True)
+
+
+class RetiredPermission(Base):
+    __tablename__ = "retired_permissions"
+    code: Mapped[str] = mapped_column(String(100), primary_key=True)

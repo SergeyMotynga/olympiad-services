@@ -61,7 +61,7 @@ def test_database(database_url: str) -> Iterator[Engine]:
 def empty_accounts(test_database: Engine) -> None:
     """Очищает записи между тестами в отдельной базе."""
     with test_database.begin() as db:
-        db.execute(text("TRUNCATE sessions, accounts, role_permissions"))
+        db.execute(text("TRUNCATE sessions, accounts, role_permissions, retired_permissions"))
         db.execute(
             text(
                 "DELETE FROM roles "

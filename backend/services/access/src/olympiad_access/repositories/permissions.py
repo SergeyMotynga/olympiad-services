@@ -7,7 +7,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from olympiad_access.domain.roles import ADMIN_ROLE
-from olympiad_access.models.accounts import Permission, Role, RolePermission
+from olympiad_access.models.accounts import Permission, RetiredPermission, Role, RolePermission
 from olympiad_contracts.permissions import Operation
 
 
@@ -18,8 +18,16 @@ class PermissionRepository:
     async def register(self, service: str, operations: Sequence[Operation]) -> None:
         if operations:
             await self.db.scalar(select(Role.id).where(Role.code == ADMIN_ROLE).with_for_update())
+        codes = [op.code for op in operations]
+        retired = set(
+            await self.db.scalars(
+                select(RetiredPermission.code).where(RetiredPermission.code.in_(codes))
+            )
+        )
         catalog_changed = False
         for operation in operations:
+            if operation.code in retired:
+                continue
             insertion = insert(Permission).values(
                 code=operation.code, service_code=service, title=operation.title
             )
@@ -89,3 +97,20 @@ class PermissionRepository:
             .where(Role.code == ADMIN_ROLE)
             .values(permissions_revision=Role.permissions_revision + 1)
         )
+
+    async def retire(self, service: str, code: str) -> int:
+        await self.db.scalar(select(Role.id).where(Role.code == ADMIN_ROLE).with_for_update())
+        owned = await self.db.scalar(
+            select(Permission.code)
+            .where(Permission.code == code, Permission.service_code == service)
+            .with_for_update()
+        )
+        if not owned:
+            return 0
+        self.db.add(RetiredPermission(code=code))
+        await self.db.execute(delete(RolePermission).where(RolePermission.permission_code == code))
+        await self.db.execute(delete(Permission).where(Permission.code == code))
+        await self.db.execute(
+            update(Role).values(permissions_revision=Role.permissions_revision + 1)
+        )
+        return 1
