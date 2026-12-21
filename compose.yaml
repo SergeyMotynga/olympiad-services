@@ -48,7 +48,7 @@ services:
     environment:
       ACCESS_GRPC_ADDRESS: "0.0.0.0:50051"
       ACCESS_REDIS_URL: redis://access-cache:6379/0
-      ACCESS_REGISTRATION_TOKENS: '{"tasks":"${TASKS_REGISTRATION_TOKEN:-local-tasks}"}'
+      ACCESS_REGISTRATION_TOKENS: '{"tasks":"${TASKS_REGISTRATION_TOKEN:-local-tasks}","submissions":"${SUBMISSIONS_REGISTRATION_TOKEN:-local-submissions}"}'
       DATABASE_URL: postgresql+asyncpg://access_app:access_local@postgres:5432/access
     ports:
       - "127.0.0.1:8001:8000"
@@ -83,12 +83,20 @@ services:
 
   submissions:
     <<: *backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      access:
+        condition: service_healthy
     build:
       context: ./backend
       args:
         SERVICE: submissions
         APP_MODULE: olympiad_submissions.main:app
     environment:
+      ACCESS_GRPC_TARGET: access:50051
+      SUBMISSIONS_REGISTRATION_TOKEN: "${SUBMISSIONS_REGISTRATION_TOKEN:-local-submissions}"
+      TASKS_PRINT_URL: http://tasks-print:8000
       DATABASE_URL: postgresql+asyncpg://submissions_app:submissions_local@postgres:5432/submissions
     ports:
       - "127.0.0.1:8003:8000"

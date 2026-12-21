@@ -36,7 +36,9 @@ COPY services ./services
 COPY migrations ./migrations
 
 ARG SERVICE
-RUN if [ "$SERVICE" = "tasks-print" ]; then \
+RUN if [ "$SERVICE" = "submissions" ]; then \
+        uv sync --locked --no-dev --only-group codegen && python generate_contracts.py; \
+    elif [ "$SERVICE" = "tasks-print" ]; then \
         uv sync --locked --no-dev --only-group codegen \
         && python generate_contracts.py \
         && apt-get update \
