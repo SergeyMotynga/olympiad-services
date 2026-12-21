@@ -41,9 +41,21 @@ class Intake:
     async def current(self) -> Period | None:
         return await self.store.current(self.at)
 
+    async def previous(self, key: UUID, fingerprint: bytes) -> Submission | None:
+        entry = await self.db.get(Submission, key)
+        if entry and (entry.author_id != self.author or entry.fingerprint != fingerprint):
+            raise Conflict("Ключ отправки уже использован.")
+        return entry
+
     async def submit(
         self, key: UUID, photo: bytes, qr: str, task_number: int | None, manual: bool = False
     ) -> Submission:
+        digest = sha256(photo)
+        digest.update(f":{task_number}:{manual}:{qr}".encode())
+        fingerprint = digest.digest()
+        async with self.db.begin():
+            if previous := await self.previous(key, fingerprint):
+                return previous
         sheet, media_type = await to_thread(verify_photo, photo, qr, manual)
         tasks = await self.resolve(self.token, sheet.set_id, qr)
         number = select_task(sheet, tasks, task_number)
@@ -52,11 +64,7 @@ class Intake:
             if period is None:
                 raise Conflict("Приём ещё не открыт.")
             await self.store.lock_period(period.id)
-            fingerprint = sha256(photo + f":{task_number}:{manual}:{qr}".encode()).digest()
-            previous = await self.db.get(Submission, key)
-            if previous:
-                if previous.author_id != self.author or previous.fingerprint != fingerprint:
-                    raise Conflict("Ключ отправки уже использован.")
+            if previous := await self.previous(key, fingerprint):
                 return previous
             entry = Submission(
                 id=key,

@@ -71,6 +71,12 @@ def check_submissions(admin, representative, roles, task, request, compose):
         try:
             assert request(intake + "/live") == {"status": "alive"}
             request(intake + "/ready", status=503)
+            if service == "tasks-print":
+                retry = send(key)
+                assert retry.status_code == 201 and retry.json() == row
+                assert send(str(uuid4())).status_code == 503
+            else:
+                assert send(key).status_code == 503
             assert correct().status_code == 503
         finally:
             compose("unpause", service)

@@ -144,6 +144,32 @@ async def test_receive_and_show_photo(client: AsyncClient) -> None:
     assert (await client.get(url)).status_code == 401
 
 
+async def test_retry_while_printing_is_down(client: AsyncClient) -> None:
+    from olympiad_submissions.services.errors import Unavailable
+
+    async def down(token: str, set_id: UUID, qr: str) -> dict[int, UUID]:
+        raise Unavailable("Печать недоступна.")
+
+    await open_period(client)
+    qr, key = code(), uuid4()
+    receipt = await send(client, qr, key=key)
+    assert receipt.status_code == 201
+    app.state.resolve = down
+    retry = await send(client, qr, key=key)
+    assert retry.status_code == 201 and retry.json() == receipt.json()
+    assert (await send(client, qr, key=key, number=1)).status_code == 409
+    for author, data in ((OTHER, photo(qr)), (REP, b"invalid")):
+        result = await client.post(
+            "/submissions",
+            headers={**author, "Idempotency-Key": str(key)},
+            data={"qr": qr},
+            files={"photo": ("answer.png", data)},
+        )
+        assert result.status_code == 409
+    assert (await send(client, code())).status_code == 503
+    assert (await client.get("/submissions", headers=REP)).json() == [receipt.json()]
+
+
 async def test_concurrent_retry_and_duplicate(client: AsyncClient) -> None:
     from asyncio import gather
 
